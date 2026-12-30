@@ -74,13 +74,13 @@ class GuideSearchScreen(private val a: MainActivity) {
         val p = a.app.profile ?: return emptyList()
         val q = query.trim()
         val now = System.currentTimeMillis()
-        fun kindsOf(channel: Item, title: String, minutes: Long) = Events.kinds(title, "${channel.name} ${channel.group}", minutes)
+        fun kindsOf(channel: Item, title: String, minutes: Long, category: String) = Events.kinds(title, "${channel.name} ${channel.group}", minutes, category)
         val taken = HashMap<EventKind, Int>()
         val found = if (q.length >= 2) a.app.guide.search(p.id, q, now, 3000).filter { it.channel in channels }
-        else a.app.guide.upcoming(p.id, now, PER_KIND * EventKind.values().size) { id, title, minutes ->
+        else a.app.guide.upcoming(p.id, now, PER_KIND * EventKind.values().size) { id, title, minutes, category ->
             val c = channels[id] ?: return@upcoming false
             // Each category has its own room, so a busy sports day cannot crowd out an award show.
-            val open = kindsOf(c, title, minutes).filter { (taken[it] ?: 0) < PER_KIND }
+            val open = kindsOf(c, title, minutes, category).filter { (taken[it] ?: 0) < PER_KIND }
             open.forEach { taken[it] = (taken[it] ?: 0) + 1 }
             open.isNotEmpty()
         }
@@ -108,7 +108,7 @@ class GuideSearchScreen(private val a: MainActivity) {
                 if (own.isEmpty() || own.any { EventNames.key(it.title) == key }) carriers.getOrPut(v.id) { Carrier(v, Via.SAME) }
             }
             lineup.naming(first.title).forEach { carriers.getOrPut(it.id) { Carrier(it, Via.NAME) } }
-            val kinds = group.flatMap { kindsOf(channels.getValue(it.channel), it.title, (it.end - it.start) / 60_000) }.toSet()
+            val kinds = group.flatMap { kindsOf(channels.getValue(it.channel), it.title, (it.end - it.start) / 60_000, it.category) }.toSet()
             EventFound(first.title, first.start, first.end, carriers.values.sortedWith(order), kinds)
         }
         // Events only a channel name tells of. No time is known for them.

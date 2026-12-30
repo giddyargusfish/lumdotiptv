@@ -43,6 +43,11 @@ object Events {
     /** A programme this long on a general channel, named like a film, is taken to be one. */
     private const val FILM_MINUTES = 70
 
+    private val filmTags = words("movies?", "films?", "filme", "feature film", "cine", "película", "sinema", "фильм")
+    private val sportTags = words("sports?", "desporto", "deportes?", "football", "soccer")
+    private val foodTags = words("food", "cook\\p{L}*", "cocina", "cuisine")
+    private val storyTags = words("drama", "crime", "mystery", "krimi", "thriller")
+
     private val fashion = words("fashion show", "fashion week", "victoria.?s secret", "met gala", "haute couture", "runway show", "d[eé]fil[eé] de mode")
     private val gala = words(
         "in concert", "concert", "concierto", "konzert", "konser", "gala", "music festival", "eurovision", "coachella", "glastonbury",
@@ -50,16 +55,25 @@ object Events {
     )
 
     /** Every kind a programme title belongs to; [channel] is the channel's name and category. */
-    fun kinds(title: String, channel: String = "", minutes: Long = 0): Set<EventKind> {
+    /*
+     * [category] holds the guide's own tags, "|" between them. It is a strong hint where it says something
+     * this knows; an empty or unknown tag leaves the title rules to decide.
+     */
+    fun kinds(title: String, channel: String = "", minutes: Long = 0, category: String = ""): Set<EventKind> {
         val t = title.lowercase().replace('’', '\'')
+        val tags = category.lowercase().split('|').map { it.trim() }.filter { it.isNotEmpty() }
+        fun tagged(words: Regex) = tags.any { words.containsMatchIn(it) }
+        val filmTag = tagged(filmTags)
+        val sportTag = tagged(sportTags) && tags.none { "non-event" in it }
+        val foodTag = tagged(foodTags)
         val out = HashSet<EventKind>()
-        val sport = competitions.containsMatchIn(t) || (onSportsChannel.containsMatchIn(t) && sportsChannel.containsMatchIn(channel.lowercase()))
-        if (sport && !aboutSport.containsMatchIn(t) && !movieChannel.containsMatchIn(channel.lowercase())) out.add(EventKind.SPORTS)
+        val sport = competitions.containsMatchIn(t) || (onSportsChannel.containsMatchIn(t) && (sportTag || sportsChannel.containsMatchIn(channel.lowercase())))
+        if (sport && !filmTag && !aboutSport.containsMatchIn(t) && !movieChannel.containsMatchIn(channel.lowercase())) out.add(EventKind.SPORTS)
         if (awards.containsMatchIn(t)) out.add(EventKind.AWARDS)
-        val film = minutes >= FILM_MINUTES && filmWords.containsMatchIn(t) && !occasion.containsMatchIn(t)
+        val film = filmTag || minutes >= FILM_MINUTES && !foodTag && filmWords.containsMatchIn(t) && !occasion.containsMatchIn(t)
         if (holiday.containsMatchIn(t) && !film && !movieChannel.containsMatchIn(channel.lowercase())) out.add(EventKind.HOLIDAY)
         if (fashion.containsMatchIn(t)) out.add(EventKind.FASHION)
-        if (gala.containsMatchIn(t)) out.add(EventKind.GALA)
+        if (gala.containsMatchIn(t) && !filmTag && !tagged(storyTags)) out.add(EventKind.GALA)
         return out
     }
 }

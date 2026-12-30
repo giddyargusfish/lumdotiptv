@@ -7,7 +7,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import tv.lumdot.iptv.data.Programme
 
 /** Guide listings per profile and channel. [rank] orders sources: provider first, built-in last. */
-class GuideDb(context: Context, name: String? = "guide.db") : SQLiteOpenHelper(context, name, null, 1) {
+class GuideDb(context: Context, name: String? = "guide.db") : SQLiteOpenHelper(context, name, null, 2) {
     init { setWriteAheadLoggingEnabled(true) }
 
     fun hasData(profile: String) = readableDatabase.rawQuery("SELECT 1 FROM programme WHERE profile=? LIMIT 1", arrayOf(profile)).use { it.moveToFirst() }
@@ -27,17 +27,20 @@ class GuideDb(context: Context, name: String? = "guide.db") : SQLiteOpenHelper(c
     ).use { if (it.moveToFirst()) Programme(channel, it.getLong(0), it.getLong(1), it.getString(2)) else null }
 
     override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL("CREATE TABLE programme(profile TEXT, channel TEXT, rank INTEGER, listing TEXT, start INTEGER, stop INTEGER, title TEXT, info TEXT, archived INTEGER, PRIMARY KEY(profile, channel, listing, start))")
+        db.execSQL("CREATE TABLE programme(profile TEXT, channel TEXT, rank INTEGER, listing TEXT, start INTEGER, stop INTEGER, title TEXT, info TEXT, archived INTEGER, category TEXT DEFAULT '', PRIMARY KEY(profile, channel, listing, start))")
         db.execSQL("CREATE TABLE guidechannel(profile TEXT, listing TEXT, name TEXT, PRIMARY KEY(profile, listing))")
         db.execSQL("CREATE INDEX programme_time ON programme(profile, start, stop)")
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, from: Int, to: Int) {}
+    override fun onUpgrade(db: SQLiteDatabase, from: Int, to: Int) {
+        // Listings already saved have no category tag until the next guide update.
+        if (from < 2) db.execSQL("ALTER TABLE programme ADD COLUMN category TEXT DEFAULT ''")
+    }
 
     fun add(profile: String, channel: String, rank: Int, listing: String, p: Programme) {
         writableDatabase.insertWithOnConflict("programme", null, ContentValues().apply {
             put("profile", profile); put("channel", channel); put("rank", rank); put("listing", listing)
-            put("start", p.start); put("stop", p.end); put("title", p.title); put("info", p.description); put("archived", if (p.archived) 1 else 0)
+            put("start", p.start); put("stop", p.end); put("title", p.title); put("info", p.description); put("archived", if (p.archived) 1 else 0); put("category", p.category)
         }, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
@@ -62,7 +65,7 @@ class GuideDb(context: Context, name: String? = "guide.db") : SQLiteOpenHelper(c
     /** Publish a complete staging profile atomically; readers keep the old guide until commit. */
     fun publish(staging: String, profile: String) = batch {
         clear(profile)
-        writableDatabase.execSQL("INSERT INTO programme SELECT ?, channel, rank, listing, start, stop, title, info, archived FROM programme WHERE profile=?", arrayOf(profile, staging))
+        writableDatabase.execSQL("INSERT INTO programme SELECT ?, channel, rank, listing, start, stop, title, info, archived, category FROM programme WHERE profile=?", arrayOf(profile, staging))
         writableDatabase.execSQL("INSERT INTO guidechannel SELECT ?, listing, name FROM guidechannel WHERE profile=?", arrayOf(profile, staging))
         clear(staging)
     }
@@ -136,16 +139,17 @@ class GuideDb(context: Context, name: String? = "guide.db") : SQLiteOpenHelper(c
     ).use { c -> generateSequence { if (c.moveToNext()) c.getString(0) else null }.toList() }
 
     /** Current and coming programmes that [accept] takes, soonest first. */
-    fun upcoming(profile: String, from: Long, limit: Int, accept: (channel: String, title: String, minutes: Long) -> Boolean): List<Programme> {
+    fun upcoming(profile: String, from: Long, limit: Int, accept: (channel: String, title: String, minutes: Long, category: String) -> Boolean): List<Programme> {
         val out = ArrayList<Programme>()
         val seen = HashSet<String>()
         readableDatabase.rawQuery(
-            "SELECT channel, start, stop, title FROM programme WHERE profile=? AND stop>$from ORDER BY start", arrayOf(profile)
+            "SELECT channel, start, stop, title, category FROM programme WHERE profile=? AND stop>$from ORDER BY start", arrayOf(profile)
         ).use { c ->
             while (out.size < limit && c.moveToNext()) {
                 val channel = c.getString(0)
                 val title = c.getString(3)
-                if (accept(channel, title, (c.getLong(2) - c.getLong(1)) / 60_000) && seen.add("$channel ${c.getLong(1)}")) out.add(Programme(channel, c.getLong(1), c.getLong(2), title))
+                val category = c.getString(4).orEmpty()
+                if (accept(channel, title, (c.getLong(2) - c.getLong(1)) / 60_000, category) && seen.add("$channel ${c.getLong(1)}")) out.add(Programme(channel, c.getLong(1), c.getLong(2), title, category = category))
             }
         }
         return out
@@ -155,8 +159,8 @@ class GuideDb(context: Context, name: String? = "guide.db") : SQLiteOpenHelper(c
     fun search(profile: String, query: String, from: Long, limit: Int = 200): List<Programme> {
         val like = "%" + query.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
         return readableDatabase.rawQuery(
-            "SELECT channel, start, stop, title, info FROM programme WHERE profile=? AND stop>$from AND (title LIKE ? ESCAPE '\\' OR info LIKE ? ESCAPE '\\') GROUP BY channel, start ORDER BY start LIMIT $limit",
+            "SELECT channel, start, stop, title, info, category FROM programme WHERE profile=? AND stop>$from AND (title LIKE ? ESCAPE '\\' OR info LIKE ? ESCAPE '\\') GROUP BY channel, start ORDER BY start LIMIT $limit",
             arrayOf(profile, like, like)
-        ).use { c -> generateSequence { if (c.moveToNext()) Programme(c.getString(0), c.getLong(1), c.getLong(2), c.getString(3), c.getString(4)) else null }.toList() }
+        ).use { c -> generateSequence { if (c.moveToNext()) Programme(c.getString(0), c.getLong(1), c.getLong(2), c.getString(3), c.getString(4), category = c.getString(5).orEmpty()) else null }.toList() }
     }
 }

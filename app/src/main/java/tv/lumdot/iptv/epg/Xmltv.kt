@@ -24,6 +24,7 @@ object Xmltv {
         var programme: String? = null
         var title = ""
         var desc = ""
+        val category = StringBuilder()
         while (event != XmlPullParser.END_DOCUMENT) {
             if (event == XmlPullParser.START_TAG && p.depth == 1) {
                 require(p.name == "tv") { "This file is not an XMLTV guide" }
@@ -38,15 +39,16 @@ object Xmltv {
                     end = time(p.getAttributeValue(null, "stop"))
                     val ok = id.isNotEmpty() && start != 0L && end > start && end > from && start < to && keep.getOrPut(id) { wanted(id, names[id].orEmpty()) }
                     programme = if (ok) id else null
-                    title = ""; desc = ""
+                    title = ""; desc = ""; category.clear()
                 }
                 "title" -> if (programme != null && title.isEmpty()) title = p.nextText()
                 "desc" -> if (programme != null && desc.isEmpty()) desc = p.nextText()
+                "category" -> if (programme != null && category.length < 200) category.append(p.nextText().take(60)).append('|')
             } else if (event == XmlPullParser.END_TAG) when (p.name) {
                 "tv" -> if (p.depth == 1) closed = true
                 "channel" -> { channelId?.let { channel(it, names[it]?.firstOrNull() ?: it) }; channelId = null }
                 "programme" -> {
-                    programme?.let { emit(Programme(it, start, end, title, desc.take(600))) }
+                    programme?.let { emit(Programme(it, start, end, title, desc.take(600), category = category.toString().trimEnd('|'))) }
                     programme = null
                 }
             }

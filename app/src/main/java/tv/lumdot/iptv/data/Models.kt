@@ -69,4 +69,4 @@ data class Catalog(val items: List<Item>, val categories: Map<Kind, List<String>
     fun prepareIndexes() { byKind; byGroup }
 }
 
-data class Programme(val channel: String, val start: Long, val end: Long, val title: String, val description: String = "", val archived: Boolean = false)
+data class Programme(val channel: String, val start: Long, val end: Long, val title: String, val description: String = "", val archived: Boolean = false, val category: String = "")

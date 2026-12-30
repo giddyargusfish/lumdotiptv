@@ -211,6 +211,21 @@ http://h/series/3.mp4
         assertTrue(media.ended)
     }
 
+    @Test fun theGuideCategoryIsAStrongHint() {
+        fun kinds(title: String, category: String, minutes: Long = 100, channel: String = "Civic One") = tv.lumdot.iptv.epg.Events.kinds(title, channel, minutes, category).map { it.label }.toSet()
+        val holiday = "Holiday specials"; val gala = "Concerts & galas"; val sports = "Sports"
+        assertTrue(holiday in kinds("Christmas Kitchen", "Food|Cooking"))
+        assertTrue(gala !in kinds("The Gala Dinner Murders", "Drama|Crime"))
+        assertTrue(holiday !in kinds("A Christmas Special", "Movie", 45))
+        assertTrue(sports !in kinds("Grand Prix", "Film"))
+        assertTrue(sports in kinds("Rovers vs United", "Sports"))
+        assertTrue(sports !in kinds("Rovers vs United", "Sports non-event"))
+        assertTrue(sports !in kinds("Rovers vs United", ""))
+        // Missing or unknown tags leave the title rules in charge.
+        assertTrue(holiday !in kinds("A Christmas Carol", "Entertainment"))
+        assertTrue(gala in kinds("Concert for George", "Special"))
+    }
+
     @Test fun specialEventsAreRecognisedByKind() {
         fun kinds(title: String, channel: String = "Civic One") = tv.lumdot.iptv.epg.Events.kinds(title, channel)
         val awards = tv.lumdot.iptv.epg.EventKind.AWARDS
