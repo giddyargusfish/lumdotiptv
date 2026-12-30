@@ -14,19 +14,19 @@ object Events {
         "la ?liga", "serie a", "bundesliga", "ligue 1", "s[uü]per lig", "nba", "nfl", "nhl", "mlb", "ufc", "wwe", "world cup", "copa am[eé]rica",
         "copa del rey", "libertadores", "olympics", "olympic games", "wimbledon", "roland garros", "australian open", "us open",
         "french open", "super bowl", "tour de france", "six nations", "cup final", "grand slam",
-        "(?:rose|cotton|peach|orange|sugar|fiesta) bowl", "world championships?", "national championship", "(?:afc|nfc) championship", "cfp",
+        "(?:rose|cotton|peach|orange|sugar|fiesta|citrus|gator|alamo|sun|las vegas|holiday) bowl", "fa cup", "efl cup", "carabao cup", "coppa italia", "dfb[- ]pokal", "coupe de france", "world championships?", "national championship", "(?:afc|nfc) championship", "cfp",
         "winter classic", "daytona 500", "indy(?:anapolis)? 500", "x games", "four hills", "vierschanzentournee", "all-star game",
     )
     /** Words that only mean a live event when the channel itself is a sports channel. */
     private val onSportsChannel = words("vs?\\.?", "live", "en vivo", "en direct", "canlı", "final", "semi-?finals?", "cup", "league", "liga", "derby", "مباشر")
     /** Programmes about a competition rather than an event in it. */
-    private val aboutSport = words("highlights", "bloopers", "best of", "official films?", "magazine", "trivia", "review", "preview", "classics", "filler", "top \\d+", "grandes jogos", "road to", "replay", "rerun", "match of the day")
+    private val aboutSport = words("highlights", "bloopers", "best of", "official films?", "magazine", "trivia", "review", "preview", "classics", "filler", "top \\d+", "grandes jogos", "road to", "replay", "rerun", "match of the day", "(?:nfl|nba|nhl|mlb) classic", "college gameday", "live gameday", "in[- ]game", "pre-?game", "post-?game")
     /** A film channel's "Christmas" or "Halloween" titles are films, not specials. */
     private val movieChannel = Regex("movie|cinema|cinéma|sinema|film|kino|cine ")
     private val sportsChannel = Regex("sport|spor(?![\\p{L}])|bein|espn|dazn|setanta|arena sport|supersport|спорт|رياض")
 
     private val awards = words(
-        "golden globes?", "grammys?", "grammy awards?", "academy awards?", "the oscars", "oscars? (?:ceremony|night|red carpet|\\d{4})",
+        "golden globes?", "grammys?", "grammy awards?", "academy awards?", "the oscars", "oscars? (?:ceremony|night|red carpet|\\d{4})", "\\d{1,3}(?:st|nd|rd|th) (?:annual )?oscars",
         "emmys", "emmy awards?", "bafta", "baftas", "tony awards?", "brit awards?", "billboard music awards?", "ballon d.or",
         "awards", "award (?:show|ceremony|night)", "red carpet", "premios", "globos de oro", "globes d.or", "جوائز",
     )

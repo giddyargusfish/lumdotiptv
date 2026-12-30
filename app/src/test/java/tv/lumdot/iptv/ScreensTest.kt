@@ -102,6 +102,8 @@ class ScreensTest {
         a.editProfile(null); a.draft!!.server = "http://example.invalid"; a.draft!!.name = "Home IPTV"
         a.draft!!.steps = listOf(Step(StepState.OK, "Reached the server"), Step(StepState.FAILED, "Sign in failed", "The server rejected this username or password"), Step(StepState.WAITING, "Load channel list"))
         a.render(); shoot(a, "$prefix-10-form")
+        a.window.decorView.findViewWithTag<View>("chip:M3U").performClick(); settle(); shoot(a, "$prefix-10m-form-m3u")
+        a.window.decorView.findViewWithTag<View>("content").performClick(); settle()
         a.draft = null; a.page = Page.Home; a.go(Tab.LIVE)
         a.go(Tab.EVENTS); shoot(a, "$prefix-11-events")
         val card = a.window.decorView.findViewsByPrefix("event:").first { (it.tag as String).contains("Cup Final") }
@@ -110,6 +112,7 @@ class ScreensTest {
         a.onBackPressed(); assert(a.eventOpen == null && a.tab == Tab.EVENTS)
         a.pick("Holiday specials"); shoot(a, "$prefix-11b-holiday")
         a.pick(Filters.ALL); a.guideQuery = "cup"; a.render(); shoot(a, "$prefix-11c-search")
+        a.onBackPressed(); assert(a.guideQuery.isEmpty() && a.tab == Tab.EVENTS && !a.isFinishing)
         a.guideQuery = ""; a.go(Tab.LIVE); shoot(a, "$prefix-11d-live")
         a.app.store.setPin("1234"); a.app.store.toggleLock("p1", Kind.LIVE, "http://example.invalid/live/1.ts")
         a.go(Tab.LIVE); shoot(a, "$prefix-12-hidden")

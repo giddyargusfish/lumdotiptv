@@ -131,8 +131,10 @@ class ProfileFormScreen(private val a: MainActivity) {
             chips.forEach { (label, on, pick) ->
                 val b = ui.button(label, primary = on) { pick(); d.steps = emptyList(); a.render("chip:$label") }
                 b.tag = if (label == "Xtream Codes") "content" else "chip:$label"
-                addView(b.size(WRAP, ui.px(60, 36), right = ui.px(14, 8), bottom = ui.px(18, 9)))
+                addView(b.size(WRAP, ui.px(60, 36), right = ui.px(14, 8)))
             }
+            // Spacing goes on the row: a bottom margin on a centred child pushes its top corners out of view.
+            setPadding(0, 0, 0, ui.px(18, 9))
         }
         body.addView(chips(
             Triple("Xtream Codes", d.type == SourceType.XTREAM) { d.type = SourceType.XTREAM },

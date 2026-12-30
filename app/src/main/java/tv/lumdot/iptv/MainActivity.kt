@@ -222,6 +222,7 @@ class MainActivity : Activity() {
             page is Page.ProfileForm -> { draft = null; page = Page.Profiles; render() }
             page is Page.Guide && fromEvents -> { fromEvents = false; tab = Tab.EVENTS; page = Page.Home; render("content") }
             page is Page.Home && tab == Tab.EVENTS && eventOpen != null -> { eventOpen = null; render("content") }
+            page is Page.Home && tab == Tab.EVENTS && guideQuery.isNotEmpty() -> { guideQuery = ""; render("query") }
             page is Page.GuideSearch && eventOpen != null -> { eventOpen = null; render("back") }
             page is Page.GuideSearch -> { page = eventsBack; render(if (eventsBack is Page.Home) "events" else "search") }
             page is Page.HiddenCategories -> { page = Page.Home; render("set:Hidden categories") }

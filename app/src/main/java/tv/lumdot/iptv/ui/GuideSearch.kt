@@ -322,7 +322,7 @@ class GuideSearchScreen(private val a: MainActivity) {
             ui.text(time, 17, 9.5, if (live) Palette.NOW else Palette.ACCENT, bold = true).size(WRAP, left = ui.px(10, 4))).size(MATCH))
         val teams = EventNames.teams(e.title)
         // A match reads as two teams, one above the other.
-        val title = if (teams == null) e.title else e.title.split(Regex("""\s+(?:vs\.?|v\.?|×)\s+""", RegexOption.IGNORE_CASE)).joinToString("\n")
+        val title = if (teams == null) e.title else e.title.split(Regex("""\s+(?:vs\.?|v\.?|×)\s+""", RegexOption.IGNORE_CASE)).joinToString("\nv ")
         card.addView(ui.text(title, 24, 13.5, bold = true, lines = 3).size(MATCH, 0, 1f, top = ui.px(10, 5)))
         card.addView(ui.text(channelCount(e), 18, 10.5, Palette.MUTED).size(top = ui.px(6, 3)))
         card.tag = e.tag

@@ -24,8 +24,8 @@ class Shell(private val a: MainActivity) {
         val bare = page is Page.Profiles || page is Page.ProfileForm || page is Page.HiddenCategories ||
             ((page is Page.Guide || page is Page.GuideSearch) && !ui.tv)
         if (!bare) {
-            root.addView(mainMenu().size(ui.px(240, 76), MATCH))
-            root.addView(filterColumn().size(ui.px(if (a.tab == Tab.EVENTS) 285 else 240, 133), MATCH))
+            root.addView(mainMenu().size(ui.px(104, 56), MATCH))
+            root.addView(filterColumn().size(ui.px(376, 153), MATCH))
         }
         val content = when (page) {
             is Page.Profiles -> ProfilesScreen(a).build()
@@ -49,26 +49,22 @@ class Shell(private val a: MainActivity) {
 
     private fun mainMenu(): View {
         val c = ui.column()
-        c.setPadding(ui.px(20, 4), ui.px(30, 10), ui.px(20, 4), ui.px(24, 4))
+        c.setPadding(ui.px(14, 4), ui.px(30, 10), ui.px(14, 4), ui.px(24, 4))
         val name = a.app.profile?.name ?: "Profiles"
         val avatar = ui.text(name.take(1).uppercase(), 22, 13, Palette.ON_ACCENT, bold = true)
         avatar.gravity = Gravity.CENTER
         avatar.background = ui.shape(Palette.ACCENT, ui.px(60, 40))
         avatar.size(ui.px(46, 28), ui.px(46, 28))
-        val chip = if (ui.tv) {
-            val logo = android.text.SpannableString("LumdotIPTV")
-            logo.setSpan(android.text.style.ForegroundColorSpan(Palette.ACCENT), 0, 6, 0)
-            c.addView(ui.text(logo, 28, 0, bold = true).size(left = ui.px(6, 0), bottom = ui.px(24, 0)))
-            ui.row(avatar, ui.column(ui.text(name, 19, 0), ui.text("Profiles ›", 15, 0, Palette.MUTED)).size(0, weight = 1f, left = ui.px(14, 0))).apply {
-                setPadding(ui.px(12, 0), ui.px(12, 0), ui.px(12, 0), ui.px(12, 0))
-                background = ui.focusable(Palette.PANEL)
-            }
-        } else {
-            ui.column(avatar, ui.text("Profiles", 0, 9.5, Palette.MUTED).size()).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-                background = ui.focusable(0)
-                setPadding(0, ui.px(0, 2), 0, ui.px(0, 2))
-            }
+        if (ui.tv) {
+            val logo = android.text.SpannableString("LI")
+            logo.setSpan(android.text.style.ForegroundColorSpan(Palette.ACCENT), 0, 1, 0)
+            c.addView(ui.text(logo, 30, 0, bold = true).apply { gravity = Gravity.CENTER; contentDescription = "LumdotIPTV" }.size(MATCH, bottom = ui.px(18, 0)))
+        }
+        val chip = ui.column(avatar).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = ui.focusable(0)
+            setPadding(0, ui.px(10, 4), 0, ui.px(10, 4))
+            contentDescription = "Profiles, $name"
         }
         chip.tag = "profiles"
         ui.click(chip) { a.show(Page.Profiles) }
@@ -77,11 +73,8 @@ class Shell(private val a: MainActivity) {
         for (t in Tab.values()) {
             val on = t == a.tab
             val color = if (on) Palette.TEXT else 0xffc3ceca.toInt()
-            val item = if (ui.tv) {
-                ui.row(ui.icon(t.icon, 28, 0, color), ui.text(t.label, 23, 0, color).size(left = ui.px(16, 0))).apply { setPadding(ui.px(18, 0), 0, 0, 0) }
-            } else {
-                ui.column(ui.icon(t.icon, 0, 18, color), ui.text(t.label, 0, 9.5, color).size(top = ui.px(0, 3))).apply { gravity = Gravity.CENTER }
-            }
+            val item = ui.column(ui.icon(t.icon, 32, 20, color)).apply { gravity = Gravity.CENTER }
+            item.contentDescription = t.label
             item.background = if (on) marked() else ui.focusable(0)
             item.tag = "nav:${t.name}"
             ui.click(item) { a.go(t) }
@@ -90,7 +83,6 @@ class Shell(private val a: MainActivity) {
         }
         if (ui.tv) {
             c.addView(View(a).size(MATCH, 0, 1f))
-            c.addView(ui.text("YOUR SOURCES.\nYOUR SCREEN.", 15, 0, Palette.MUTED, bold = true, lines = 2).apply { letterSpacing = 0.08f }.size(left = ui.px(6, 0)))
         }
         return c
     }
