@@ -82,6 +82,8 @@ class ScreensTest {
     }
 
     private fun tour(prefix: String) {
+        // A TV has no touch mode: focus behaves as with a remote.
+        if (prefix == "tv") androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
         seed()
         val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         shoot(a, "$prefix-1-live")
@@ -108,8 +110,12 @@ class ScreensTest {
         a.go(Tab.EVENTS); shoot(a, "$prefix-11-events")
         val card = a.window.decorView.findViewsByPrefix("event:").first { (it.tag as String).contains("Cup Final") }
         card.performClick(); shoot(a, "$prefix-11a-channels")
+        // The remote starts on a channel, and Back returns to the same card.
+        if (prefix == "tv") assert((a.window.decorView.findFocus()?.tag as? String)?.startsWith("carrier:") == true) { "channel focus: ${a.window.decorView.findFocus()}" }
+        val opened = a.eventOpen!!.tag
         assert(a.eventOpen!!.channels.map { it.channel.name }.containsAll(listOf("Fieldside Sports [FHD]", "UK| FIELDSIDE SPORTS 4K", "VIP| UK: Fieldside Sports HD")))
         a.onBackPressed(); assert(a.eventOpen == null && a.tab == Tab.EVENTS)
+        settle(); if (prefix == "tv") assert(a.window.decorView.findFocus()?.tag == opened) { "card focus: ${a.window.decorView.findFocus()?.tag}" }
         a.pick("Holiday specials"); shoot(a, "$prefix-11b-holiday")
         a.pick(Filters.ALL); a.guideQuery = "cup"; a.render(); shoot(a, "$prefix-11c-search")
         a.onBackPressed(); assert(a.guideQuery.isEmpty() && a.tab == Tab.EVENTS && !a.isFinishing)

@@ -194,7 +194,9 @@ class MainActivity : Activity() {
             val target: View? = wanted?.let { root.findViewWithTag(it) }
             var fallback: View? = root.findViewWithTag<View?>("content")
             if (fallback == null) fallback = root.findViewWithTag<View?>("nav:${tab.name}")
-            (target ?: fallback)?.requestFocus()
+            val next = target ?: fallback
+            // Asking a list that already holds the focus would move it back to the first row.
+            if (next != null && !(next is ViewGroup && next.hasFocus())) next.requestFocus()
         }
     }
 

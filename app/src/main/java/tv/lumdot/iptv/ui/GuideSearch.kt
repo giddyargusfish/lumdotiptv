@@ -1,5 +1,9 @@
 package tv.lumdot.iptv.ui
 
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
@@ -70,13 +74,13 @@ class GuideSearchScreen(private val a: MainActivity) {
         val p = a.app.profile ?: return emptyList()
         val q = query.trim()
         val now = System.currentTimeMillis()
-        fun kindsOf(channel: Item, title: String) = Events.kinds(title, "${channel.name} ${channel.group}")
+        fun kindsOf(channel: Item, title: String, minutes: Long) = Events.kinds(title, "${channel.name} ${channel.group}", minutes)
         val taken = HashMap<EventKind, Int>()
         val found = if (q.length >= 2) a.app.guide.search(p.id, q, now, 3000).filter { it.channel in channels }
-        else a.app.guide.upcoming(p.id, now, PER_KIND * EventKind.values().size) { id, title ->
+        else a.app.guide.upcoming(p.id, now, PER_KIND * EventKind.values().size) { id, title, minutes ->
             val c = channels[id] ?: return@upcoming false
             // Each category has its own room, so a busy sports day cannot crowd out an award show.
-            val open = kindsOf(c, title).filter { (taken[it] ?: 0) < PER_KIND }
+            val open = kindsOf(c, title, minutes).filter { (taken[it] ?: 0) < PER_KIND }
             open.forEach { taken[it] = (taken[it] ?: 0) + 1 }
             open.isNotEmpty()
         }
@@ -104,7 +108,7 @@ class GuideSearchScreen(private val a: MainActivity) {
                 if (own.isEmpty() || own.any { EventNames.key(it.title) == key }) carriers.getOrPut(v.id) { Carrier(v, Via.SAME) }
             }
             lineup.naming(first.title).forEach { carriers.getOrPut(it.id) { Carrier(it, Via.NAME) } }
-            val kinds = group.flatMap { kindsOf(channels.getValue(it.channel), it.title) }.toSet()
+            val kinds = group.flatMap { kindsOf(channels.getValue(it.channel), it.title, (it.end - it.start) / 60_000) }.toSet()
             EventFound(first.title, first.start, first.end, carriers.values.sortedWith(order), kinds)
         }
         // Events only a channel name tells of. No time is known for them.
@@ -208,7 +212,23 @@ class GuideSearchScreen(private val a: MainActivity) {
             wrapped(line, ui.px(8, 4))
         }
         screen.addView(list.size(MATCH, 0, 1f))
+        // The remote starts on the first channel, not on the list around it.
+        val first = entries.indexOfFirst { it is Carrier }
+        focusWhenLaidOut(list) { list.findViewWithTag("carrier:$first") }
         return screen
+    }
+
+    /** Focuses a row once the list has drawn it, unless the user's focus is already somewhere else. */
+    private fun focusWhenLaidOut(list: RecyclerView, pick: () -> View?) {
+        var tries = 0
+        list.post(object : Runnable {
+            override fun run() {
+                val target = pick()
+                val now = list.rootView.findFocus()
+                if (target != null && target.isLaidOut) { if (now == null || now === list) target.requestFocus() }
+                else if (tries++ < 20) list.postDelayed(this, 30)
+            }
+        })
     }
 
     private fun events(): View {
@@ -238,7 +258,7 @@ class GuideSearchScreen(private val a: MainActivity) {
                 val wanted = a.eventRow
                 a.eventRow = ""
                 list.scrollToPosition(at)
-                list.post { list.findViewWithTag<View>(wanted)?.requestFocus() }
+                focusWhenLaidOut(list) { list.findViewWithTag(wanted) }
             }
         }
         fun update() {
@@ -320,14 +340,28 @@ class GuideSearchScreen(private val a: MainActivity) {
         val time = if (e.start == 0L) "Time not listed" else if (live) "LIVE · until ${a.clock(e.end)}" else "${day(e.start)} ${a.clock(e.start)}"
         card.addView(ui.row(ui.text(category, 17, 9.5, Palette.MUTED).size(0, weight = 1f),
             ui.text(time, 17, 9.5, if (live) Palette.NOW else Palette.ACCENT, bold = true).size(WRAP, left = ui.px(10, 4))).size(MATCH))
-        val teams = EventNames.teams(e.title)
-        // A match reads as two teams, one above the other.
-        val title = if (teams == null) e.title else e.title.split(Regex("""\s+(?:vs\.?|v\.?|×)\s+""", RegexOption.IGNORE_CASE)).joinToString("\nv ")
-        card.addView(ui.text(title, 24, 13.5, bold = true, lines = 3).size(MATCH, 0, 1f, top = ui.px(10, 5)))
+        card.addView(ui.text(matchTitle(e.title), 24, 13.5, bold = true, lines = 3).size(MATCH, 0, 1f, top = ui.px(10, 5)))
         card.addView(ui.text(channelCount(e), 18, 10.5, Palette.MUTED).size(top = ui.px(6, 3)))
         card.tag = e.tag
         ui.click(card) { open(e) }
         return card
+    }
+
+    /** A match reads as two teams, one above the other, with a small "vs" before the second. */
+    private fun matchTitle(title: String): CharSequence {
+        if (EventNames.teams(title) == null) return title
+        val sides = title.replace(Regex("""^(?:(?:live|new|en vivo|en direct|canlı)\s*[:\-|]\s*)+""", RegexOption.IGNORE_CASE), "")
+            .split(Regex("""\s+(?:vs\.?|v\.?|×)\s+""", RegexOption.IGNORE_CASE))
+        val out = SpannableStringBuilder(sides.first())
+        for (side in sides.drop(1)) {
+            out.append('\n')
+            val at = out.length
+            out.append("vs ")
+            out.setSpan(ForegroundColorSpan(Palette.MUTED), at, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            out.setSpan(RelativeSizeSpan(0.7f), at, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            out.append(side)
+        }
+        return out
     }
 
     private fun line(e: EventFound): View {

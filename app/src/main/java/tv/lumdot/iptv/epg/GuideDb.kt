@@ -136,7 +136,7 @@ class GuideDb(context: Context, name: String? = "guide.db") : SQLiteOpenHelper(c
     ).use { c -> generateSequence { if (c.moveToNext()) c.getString(0) else null }.toList() }
 
     /** Current and coming programmes that [accept] takes, soonest first. */
-    fun upcoming(profile: String, from: Long, limit: Int, accept: (channel: String, title: String) -> Boolean): List<Programme> {
+    fun upcoming(profile: String, from: Long, limit: Int, accept: (channel: String, title: String, minutes: Long) -> Boolean): List<Programme> {
         val out = ArrayList<Programme>()
         val seen = HashSet<String>()
         readableDatabase.rawQuery(
@@ -145,7 +145,7 @@ class GuideDb(context: Context, name: String? = "guide.db") : SQLiteOpenHelper(c
             while (out.size < limit && c.moveToNext()) {
                 val channel = c.getString(0)
                 val title = c.getString(3)
-                if (accept(channel, title) && seen.add("$channel ${c.getLong(1)}")) out.add(Programme(channel, c.getLong(1), c.getLong(2), title))
+                if (accept(channel, title, (c.getLong(2) - c.getLong(1)) / 60_000) && seen.add("$channel ${c.getLong(1)}")) out.add(Programme(channel, c.getLong(1), c.getLong(2), title))
             }
         }
         return out

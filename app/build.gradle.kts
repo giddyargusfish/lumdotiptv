@@ -18,8 +18,8 @@ android {
         applicationId = "tv.lumdot.iptv"
         minSdk = 23
         targetSdk = 34
-        versionCode = 202
-        versionName = "0.2.2"
+        versionCode = 203
+        versionName = "0.2.3"
         resourceConfigurations += listOf("en")
     }
     buildFeatures { buildConfig = true }
