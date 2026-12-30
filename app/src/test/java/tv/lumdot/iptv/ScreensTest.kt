@@ -1,0 +1,192 @@
+package tv.lumdot.iptv
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.Looper
+import android.view.View
+import androidx.test.core.app.ApplicationProvider
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import tv.lumdot.iptv.data.*
+import tv.lumdot.iptv.record.*
+import tv.lumdot.iptv.ui.*
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.*
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34])
+class ScreensTest {
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+    private val out = File(System.getenv("LUMDOT_SHOTS") ?: "build/shots").apply { mkdirs() }
+
+    private val names = listOf("Aurora News", "Civic One", "Fieldside Sports [FHD]", "Motion Arena", "Horizon Kids", "Kitchen Lab", "Atlas Docs", "Night Music")
+    private val shows = listOf("Global Window", "City Hall Live", "Cup Final: Rovers v United", "Grand Prix Qualifying", "Moon Scouts", "Holiday Table", "Deep Rivers", "New Year Concert")
+
+    private fun seed() {
+        val now = System.currentTimeMillis()
+        val f = SimpleDateFormat("yyyyMMddHHmmss Z", Locale.US)
+        val xml = File(context.filesDir, "g.xml")
+        xml.writeText("<tv>" + names.indices.joinToString("") { i ->
+            (-4..6).joinToString("") { k ->
+                val s = (now / 1_800_000) * 1_800_000 + k * 3_600_000L
+                "<programme channel=\"c$i\" start=\"${f.format(Date(s))}\" stop=\"${f.format(Date(s + 3_600_000))}\"><title>${if (k == 0) shows[i] else "Programme ${k + 5}"}</title></programme>"
+            }
+        } + "</tv>")
+        val m3u = File(context.filesDir, "p.m3u")
+        val groups = listOf("News", "News", "Sports", "Sports", "Kids", "Entertainment", "Documentaries", "Music")
+        m3u.writeText("#EXTM3U\n" + names.indices.joinToString("") { i ->
+            "#EXTINF:-1 tvg-id=\"c$i\" group-title=\"${groups[i]}\" tvg-logo=\"x\" added=\"${1000 + i}\" ${if (i == 0) "catchup=\"shift\" catchup-days=\"2\"" else ""},${names[i]}\nhttp://example.invalid/live/$i.ts\n"
+        } + listOf("Black Water", "North Line", "Paper Moon", "Red Orchard", "Night Ferry", "Salt Road", "The Long Thaw").joinToString("") {
+            "#EXTINF:-1 group-title=\"Drama\" added=\"5\",$it\nhttp://example.invalid/movie/$it.mp4\n"
+        } + (1..4).joinToString("") { "#EXTINF:-1 group-title=\"Crime\",Harbor S01 E0$it\nhttp://example.invalid/series/h$it.mp4\n" })
+        m3u.appendText("#EXTINF:-1 group-title=\"Sports\",UK| FIELDSIDE SPORTS 4K\nhttp://example.invalid/live/90.ts\n#EXTINF:-1 group-title=\"Sports\",VIP| UK: Fieldside Sports HD\nhttp://example.invalid/live/91.ts\n")
+        val store = Store(context)
+        store.saveProfile(Profile("p1", SourceType.M3U_FILE, "Home IPTV", m3u.path))
+        store.saveProfile(Profile("p2", SourceType.XTREAM, "Sports pack", "http://example.invalid"))
+        store.toggleFavorite("p1", Kind.LIVE, "http://example.invalid/live/0.ts")
+        store.toggleFavorite("p1", Kind.MOVIE, "http://example.invalid/movie/Black Water.mp4")
+        store.setGuideSynced("p1", now)
+        val db = tv.lumdot.iptv.epg.GuideDb(context)
+        xml.inputStream().use { input ->
+            tv.lumdot.iptv.epg.Xmltv.parse(input, now - 86_400_000, now + 86_400_000, { _, _ -> true }) { p ->
+                db.add("p1", "http://example.invalid/live/${p.channel.drop(1)}.ts", 0, "t", p)
+            }
+        }
+        db.close()
+        val jobs = Jobs(context)
+        fun job(t: JobType, s: JobState, title: String, detail: String) = jobs.save(Job(type = t, state = s, title = title, detail = detail,
+            profile = "p1", itemId = title, bytes = 610_000_000, total = 1_000_000_000, start = now + 3_600_000, end = now + 7_200_000))
+        job(JobType.MOVIE, JobState.PAUSED, "North Line", "")
+        job(JobType.MOVIE, JobState.DONE, "Black Water", "")
+        job(JobType.RECORDING, JobState.SCHEDULED, "Post-match Show", "Fieldside Sports")
+    }
+
+    private fun settle() = repeat(40) { Thread.sleep(25); shadowOf(Looper.getMainLooper()).idle() }
+
+    private fun shoot(activity: MainActivity, name: String) {
+        settle()
+        activity.window.decorView.findViewWithTag<View>("record-dot")?.alpha = 1f
+        settle()
+        val root = activity.window.decorView
+        val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
+        root.draw(Canvas(bitmap))
+        File(out, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    private fun tour(prefix: String) {
+        seed()
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        shoot(a, "$prefix-1-live")
+        a.panel = a.app.visible(Kind.LIVE).first(); a.render("open"); shoot(a, "$prefix-2-panel")
+        a.panel = null; a.show(Page.Guide); shoot(a, "$prefix-3-guide")
+        a.page = Page.Home; a.go(Tab.MOVIES); shoot(a, "$prefix-4-movies")
+        a.show(Page.Detail(a.app.visible(Kind.MOVIE).first())); shoot(a, "$prefix-5-movie")
+        a.go(Tab.SERIES); a.show(Page.Detail(a.app.visible(Kind.SERIES).first())); shoot(a, "$prefix-6-series")
+        a.go(Tab.DOWNLOADS); shoot(a, "$prefix-7-downloads")
+        a.go(Tab.SETTINGS); shoot(a, "$prefix-8-settings")
+        tv.lumdot.iptv.epg.GuideImport.file(context).apply { parentFile!!.mkdirs(); writeText("<tv/>") }
+        a.app.store.importedGuideName = "LumdotIPTV-my-channels.xml.gz"; a.render(); shoot(a, "$prefix-8b-imported")
+        a.settingsSection = 3; a.render(); shoot(a, "$prefix-8c-imported-card")
+        a.settingsSection = 0; a.app.store.importedGuideName = null; tv.lumdot.iptv.epg.GuideImport.file(context).delete()
+        a.show(Page.Profiles); shoot(a, "$prefix-9-profiles")
+
+        // Screens approved in the second round.
+        a.editProfile(null); a.draft!!.server = "http://example.invalid"; a.draft!!.name = "Home IPTV"
+        a.draft!!.steps = listOf(Step(StepState.OK, "Reached the server"), Step(StepState.FAILED, "Sign in failed", "The server rejected this username or password"), Step(StepState.WAITING, "Load channel list"))
+        a.render(); shoot(a, "$prefix-10-form")
+        a.draft = null; a.page = Page.Home; a.go(Tab.LIVE)
+        a.go(Tab.EVENTS); shoot(a, "$prefix-11-events")
+        val card = a.window.decorView.findViewsByPrefix("event:").first { (it.tag as String).contains("Cup Final") }
+        card.performClick(); shoot(a, "$prefix-11a-channels")
+        assert(a.eventOpen!!.channels.map { it.channel.name }.containsAll(listOf("Fieldside Sports [FHD]", "UK| FIELDSIDE SPORTS 4K", "VIP| UK: Fieldside Sports HD")))
+        a.onBackPressed(); assert(a.eventOpen == null && a.tab == Tab.EVENTS)
+        a.pick("Holiday specials"); shoot(a, "$prefix-11b-holiday")
+        a.pick(Filters.ALL); a.guideQuery = "cup"; a.render(); shoot(a, "$prefix-11c-search")
+        a.guideQuery = ""; a.go(Tab.LIVE); shoot(a, "$prefix-11d-live")
+        a.app.store.setPin("1234"); a.app.store.toggleLock("p1", Kind.LIVE, "http://example.invalid/live/1.ts")
+        a.go(Tab.LIVE); shoot(a, "$prefix-12-hidden")
+        assert(a.app.visible(Kind.LIVE).none { it.name == "Civic One" })
+        a.app.unlock(); a.render(); shoot(a, "$prefix-13-unlocked")
+        a.filters[Tab.LIVE] = Filters.HIDDEN; a.render(); shoot(a, "$prefix-13b-hidden")
+        assert(a.filter == Filters.HIDDEN)
+        a.app.lockNow(); assert(a.filter == Filters.ALL); a.app.unlock(); a.filters.clear()
+        a.show(Page.HiddenCategories); shoot(a, "$prefix-14-hiddencats")
+        a.page = Page.Home; a.go(Tab.SERIES); a.show(Page.Detail(a.app.visible(Kind.SERIES).first())); shoot(a, "$prefix-15-season")
+        a.go(Tab.LIVE); a.filters[Tab.LIVE] = Filters.WATCHED; a.render(); shoot(a, "$prefix-16-empty")
+        a.filters.clear()
+        a.openCatchup(a.app.visible(Kind.LIVE).first()); shoot(a, "$prefix-17-catchup")
+        a.page = Page.Home; a.go(Tab.LIVE)
+        a.pinDialog("Enter PIN", "To show locked items") { null }; shootDialog("$prefix-18-pin")
+        a.timezonePicker(); shootDialog("$prefix-19-zone")
+        a.changeGuide(a.app.visible(Kind.LIVE).first()); shootDialog("$prefix-20-changeguide")
+        a.guideLinks(); shootDialog("$prefix-21-links")
+        a.go(Tab.DOWNLOADS); settle()
+        a.window.decorView.findViewWithTag<View>("job:" + a.app.jobs.all().first().id).performLongClick(); settle()
+        a.recordNow(a.app.visible(Kind.LIVE).first()); settle()
+        a.panel = a.app.visible(Kind.LIVE).first(); a.go(Tab.LIVE); a.panel = a.app.visible(Kind.LIVE).first(); a.render("open"); shoot(a, "$prefix-22-recording")
+        a.panel = null; a.go(Tab.LIVE); shoot(a, "$prefix-25-dot-live")
+        a.show(Page.Guide); shoot(a, "$prefix-26-dot-guide")
+        a.page = Page.Home; a.go(Tab.MOVIES); shoot(a, "$prefix-27-dot-movies")
+        val film = a.app.visible(Kind.MOVIE).first()
+        a.setWatched(film, true); settle()
+        assert(film.id in a.app.store.watched("p1"))
+        a.holdMenu(a.window.decorView.findViewWithTag<View>("item:${film.id}") ?: a.window.decorView, film); settle()
+        a.show(Page.Profiles); shoot(a, "$prefix-28-dot-profiles")
+        a.page = Page.Home; a.go(Tab.SERIES); a.show(Page.Detail(a.app.visible(Kind.SERIES).first())); shoot(a, "$prefix-29-dot-series")
+        a.page = Page.Home; a.go(Tab.LIVE)
+        a.noPlayer(); shootDialog("$prefix-23-noplayer")
+        a.app.store.removeProfile("p1"); a.app.store.removeProfile("p2"); a.app.open(null); a.panel = null; a.show(Page.Profiles); shoot(a, "$prefix-24-first")
+    }
+
+    private fun shootDialog(name: String) {
+        settle()
+        val d = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+        val root = d.window!!.decorView
+        val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
+        Canvas(bitmap).apply { drawColor(0xff0c1110.toInt()); root.draw(this) }
+        File(out, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        d.dismiss()
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi") fun largeCategoryDrawerOnlyBindsVisibleRows() {
+        val playlist = File(context.filesDir, "large.m3u").apply {
+            bufferedWriter().use { out ->
+                out.appendLine("#EXTM3U")
+                repeat(350) { i -> out.appendLine("#EXTINF:-1 group-title=\"Group $i\" tvg-logo=\"x\",Channel $i\nhttp://example.invalid/live/$i.ts") }
+            }
+        }
+        Store(context).apply {
+            saveProfile(Profile("large", SourceType.M3U_FILE, "Synthetic", playlist.path))
+            setGuideSynced("large", System.currentTimeMillis())
+        }
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val a = controller.get()
+        settle()
+        val list = a.findViewWithTag<androidx.recyclerview.widget.RecyclerView>("category-list")
+        org.junit.Assert.assertEquals(354, list.adapter!!.itemCount)
+        org.junit.Assert.assertTrue("only viewport rows should be attached: ${list.childCount}", list.childCount in 1..30)
+        println("PERF sidebar-bound ${list.childCount} of ${list.adapter!!.itemCount}")
+        a.pick("Group 349")
+        settle()
+        org.junit.Assert.assertEquals("Channel 349", a.app.filtered(Kind.LIVE, a.filter).single().name)
+        org.junit.Assert.assertNotNull(a.findViewWithTag<View>("filter:Group 349"))
+        controller.pause().stop().destroy()
+    }
+
+    private fun <T : View> MainActivity.findViewWithTag(tag: String): T = window.decorView.findViewWithTag(tag)
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi") fun tv() = tour("tv")
+    @Test @Config(qualifiers = "w915dp-h412dp-land-xhdpi") fun phone() = tour("ph")
+
+    private fun View.findViewsByPrefix(prefix: String): List<View> =
+        (if ((tag as? String)?.startsWith(prefix) == true) listOf(this) else emptyList()) +
+            (if (this is android.view.ViewGroup) (0 until childCount).flatMap { getChildAt(it).findViewsByPrefix(prefix) } else emptyList())
+}

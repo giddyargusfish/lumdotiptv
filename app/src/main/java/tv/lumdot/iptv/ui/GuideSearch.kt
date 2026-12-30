@@ -1,0 +1,346 @@
+package tv.lumdot.iptv.ui
+
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import tv.lumdot.iptv.*
+import tv.lumdot.iptv.data.*
+import tv.lumdot.iptv.epg.EventKind
+import tv.lumdot.iptv.epg.EventNames
+import tv.lumdot.iptv.epg.Events
+import tv.lumdot.iptv.epg.Lineup
+import tv.lumdot.iptv.epg.Matcher
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import kotlin.math.abs
+
+/** How a channel was found: its guide lists the event, it is the same channel as one that does, or its name says so. */
+enum class Via(val heading: String) { GUIDE("In the guide"), SAME("Same channel, other versions"), NAME("Named in the channel (a guess)") }
+
+class Carrier(val channel: Item, val via: Via)
+
+/** One event and every channel of the user's that carries it. [start] is 0 when only a channel name tells of it. */
+class EventFound(val title: String, val start: Long, val end: Long, val channels: List<Carrier>, val kinds: Set<EventKind> = emptySet()) {
+    val tag get() = "event:$start:$title"
+
+    /** Channels counted once however many versions of each there are. */
+    val distinctChannels by lazy { channels.map { Matcher.key(it.channel.name).ifEmpty { it.channel.id } + "|" + Matcher.country(it.channel) }.distinct().size }
+}
+
+/** Special events from the guide, by category, and which of the user's channels carry each. */
+class GuideSearchScreen(private val a: MainActivity) {
+    private val ui = a.ui
+
+    private class Row(val title: String, val events: List<EventFound>)
+
+    companion object {
+        private val worker: ExecutorService = Executors.newSingleThreadExecutor()
+        private var latest = 0
+        private var cacheKey = ""
+        private var cache: List<EventFound> = emptyList()
+        private const val NEAR = 45 * 60_000L
+        private const val PER_KIND = 800
+        private const val PER_ROW = 20
+
+        /** The second menu column: everything, then each category. */
+        val CATEGORIES: List<String> = listOf(Filters.ALL) + EventKind.values().map { it.label }
+
+        /** How many events a category holds right now, once they have been read. */
+        fun countOf(category: String): Int? {
+            if (cacheKey.isEmpty() || cache.isEmpty()) return null
+            val now = System.currentTimeMillis()
+            return cache.count { (it.start == 0L || it.end > now) && (category == Filters.ALL || it.kinds.any { k -> k.label == category }) }
+        }
+
+        private fun quality(name: String): Int {
+            val n = EventNames.plain(name)
+            fun has(vararg tags: String) = tags.any { EventNames.has(n, it) }
+            return when { has("8k", "4k", "uhd") -> 4; has("fhd", "1080p") -> 3; has("hd", "720p") -> 2; has("sd", "lq") -> 0; else -> 1 }
+        }
+    }
+
+    private val searching get() = a.page is Page.GuideSearch
+
+    private fun results(query: String, channels: Map<String, Item>, favorites: Set<String>): List<EventFound> {
+        val p = a.app.profile ?: return emptyList()
+        val q = query.trim()
+        val now = System.currentTimeMillis()
+        fun kindsOf(channel: Item, title: String) = Events.kinds(title, "${channel.name} ${channel.group}")
+        val taken = HashMap<EventKind, Int>()
+        val found = if (q.length >= 2) a.app.guide.search(p.id, q, now, 3000).filter { it.channel in channels }
+        else a.app.guide.upcoming(p.id, now, PER_KIND * EventKind.values().size) { id, title ->
+            val c = channels[id] ?: return@upcoming false
+            // Each category has its own room, so a busy sports day cannot crowd out an award show.
+            val open = kindsOf(c, title).filter { (taken[it] ?: 0) < PER_KIND }
+            open.forEach { taken[it] = (taken[it] ?: 0) + 1 }
+            open.isNotEmpty()
+        }
+        val lineup = Lineup(channels.values.toList())
+        // Every channel that could carry one of them, so one pass reads all their guides.
+        val ids = found.map { it.channel }.distinct().flatMap { id -> listOf(id) + lineup.variants(channels.getValue(id)).map { it.id } }.distinct()
+        val guide = if (found.isEmpty()) emptyMap() else
+            a.app.guide.between(p.id, ids, found.minOf { it.start } - 1, found.maxOf { it.end } + 1, a.app.overrides(ids))
+        // Only what each channel's chosen guide says.
+        val listed = found.filter { f -> guide[f.channel]?.any { it.start == f.start && it.title == f.title } == true }
+        val groups = LinkedHashMap<String, MutableList<MutableList<Programme>>>()
+        for (programme in listed) {
+            val same = groups.getOrPut(EventNames.key(programme.title)) { mutableListOf() }
+            same.firstOrNull { abs(it.first().start - programme.start) <= NEAR }?.add(programme) ?: same.add(mutableListOf(programme))
+        }
+        val order = compareBy<Carrier>({ it.via }, { it.channel.id !in favorites }, { -quality(it.channel.name) })
+        val events = groups.values.flatten().sortedBy { it.first().start }.take(600).map { group ->
+            val first = group.first()
+            val key = EventNames.key(first.title)
+            val carriers = LinkedHashMap<String, Carrier>()
+            group.forEach { carriers[it.channel] = Carrier(channels.getValue(it.channel), Via.GUIDE) }
+            for (listing in group) for (v in lineup.variants(channels.getValue(listing.channel))) {
+                // A version whose own guide shows something else at that time is a different feed.
+                val own = guide[v.id].orEmpty().filter { it.start < first.end - 300_000 && it.end > first.start + 300_000 }
+                if (own.isEmpty() || own.any { EventNames.key(it.title) == key }) carriers.getOrPut(v.id) { Carrier(v, Via.SAME) }
+            }
+            lineup.naming(first.title).forEach { carriers.getOrPut(it.id) { Carrier(it, Via.NAME) } }
+            val kinds = group.flatMap { kindsOf(channels.getValue(it.channel), it.title) }.toSet()
+            EventFound(first.title, first.start, first.end, carriers.values.sortedWith(order), kinds)
+        }
+        // Events only a channel name tells of. No time is known for them.
+        val told = events.flatMap { e -> e.channels.map { it.channel.id } }.toSet()
+        val byName = lineup.named.filter { it.id !in told && (q.length < 2 || it.name.contains(q, ignoreCase = true)) }
+            .groupBy { EventNames.key(it.name) }.values.map { same ->
+                EventFound(same.first().name, 0, 0, same.map { Carrier(it, Via.NAME) }.sortedWith(order), setOf(EventKind.SPORTS))
+            }
+        return events + byName
+    }
+
+    /** Events in the chosen category that have not ended. */
+    private fun current(all: List<EventFound>): List<EventFound> {
+        val now = System.currentTimeMillis()
+        val chosen = if (searching) Filters.ALL else a.filter
+        return all.filter { (it.start == 0L || it.end > now) && (chosen == Filters.ALL || it.kinds.any { k -> k.label == chosen }) }
+    }
+
+    private fun rows(all: List<EventFound>): List<Row> {
+        val now = System.currentTimeMillis()
+        // Live: the one ending soonest first.
+        val live = all.filter { it.start in 1..now }.sortedBy { it.end }
+        val coming = all.filter { it.start > now }
+        val out = mutableListOf(Row("Live now", live), Row("Coming up", coming))
+        for (kind in EventKind.values()) out.add(Row(kind.label, all.filter { kind in it.kinds && it.start != 0L }))
+        out.add(Row("Named in your channels", all.filter { it.start == 0L }))
+        return out.filter { it.events.isNotEmpty() }
+    }
+
+    private fun day(time: Long) = if (a.format("yyyyMMdd", time) == a.format("yyyyMMdd", System.currentTimeMillis())) "Today" else a.format("EEE d", time)
+
+    private fun times(e: EventFound): View {
+        val column = if (e.start == 0L) ui.column(ui.text("Time not listed", 18, 11, Palette.MUTED))
+        else ui.column(ui.text(day(e.start), 22, 13),
+            ui.text("${a.clock(e.start)} – ${a.clock(e.end)}" + if (e.start <= System.currentTimeMillis()) " · on now" else "", 18, 11, Palette.ACCENT).size(top = ui.px(6, 3)))
+        column.gravity = Gravity.RIGHT
+        return column
+    }
+
+    private fun count(n: Int, word: String) = if (n == 1) "1 $word" else "$n ${word}s"
+
+    private fun channelCount(e: EventFound) =
+        if (e.channels.size == e.distinctChannels) count(e.distinctChannels, "channel")
+        else count(e.distinctChannels, "channel") + " · " + count(e.channels.size, "version")
+
+    fun build(): View = a.eventOpen?.let { carriers(it) } ?: events()
+
+    private fun frame(): LinearLayout {
+        val screen = ui.column()
+        if (searching && !ui.tv) screen.setPadding(ui.px(0, 14), ui.px(0, 10), ui.px(0, 14), ui.px(0, 8))
+        return screen
+    }
+
+    private fun list(): RecyclerView = RecyclerView(a).apply {
+        layoutManager = LinearLayoutManager(a)
+        itemAnimator = null
+    }
+
+    private fun wrapped(view: View, bottom: Int): View = ui.column(view.size(MATCH, bottom = bottom)).apply {
+        layoutParams = FrameLayout.LayoutParams(MATCH, WRAP)
+    }
+
+    /** The channels carrying one event, with the names the provider gave them. */
+    private fun carriers(e: EventFound): View {
+        val screen = frame()
+        val now = System.currentTimeMillis()
+        val back = ui.button("", Icon.BACK) { a.onBackPressed() }.apply { tag = "back" }
+        screen.addView(ui.row(back.size(ui.px(60, 40), ui.px(60, 40)),
+            ui.text(e.title, 30, 17, bold = true, lines = 2).size(0, weight = 1f, left = ui.px(20, 10)),
+            times(e).size(WRAP, left = ui.px(20, 10))))
+        val hint = if (e.start in 1..now) "Pick a channel to open it in your player." else if (e.start == 0L) "Pick a channel to open it." else "Pick a channel to see it in the guide, or record it."
+        screen.addView(ui.text("${channelCount(e)} · $hint", 20, 11, Palette.MUTED, lines = 2).size(top = ui.px(16, 8), bottom = ui.px(10, 4)))
+        // Headings between the three ways a channel was found.
+        val entries: List<Any> = e.channels.groupBy { it.via }.flatMap { (via, found) -> listOf<Any>(via) + found }
+        val list = list()
+        list.tag = "content"
+        list.adapter = Rows({ entries }) { entry, i ->
+            if (entry is Via) return@Rows wrapped(ui.text(entry.heading, 21, 11.5, Palette.MUTED, bold = true), ui.px(8, 4))
+            val carrier = entry as Carrier
+            val c = carrier.channel
+            val row = ui.row()
+            row.background = ui.focusable(Palette.PANEL, ui.px(12, 10))
+            row.setPadding(ui.px(20, 12), ui.px(14, 8), ui.px(24, 14), ui.px(14, 8))
+            row.addView(ui.artwork(initials(c.name), a.app.logo(c), ui.px(62, 38), ui.px(62, 38), ui.px(12, 8), ui.px(20, 12), ImageView.ScaleType.FIT_CENTER))
+            // A guess from the name is shown fainter than what a guide says.
+            val text = ui.column(ui.text(c.name, 23, 13.5, if (carrier.via == Via.NAME) Palette.MUTED else Palette.TEXT, bold = true, lines = 2))
+            if (c.group.isNotEmpty()) text.addView(ui.text(c.group, 18, 11, Palette.MUTED).size(top = ui.px(6, 3)))
+            row.addView(text.size(0, weight = 1f, left = ui.px(20, 12)))
+            row.tag = "carrier:$i"
+            ui.click(row) {
+                if (e.start > System.currentTimeMillis() && carrier.via != Via.NAME) { a.fromEvents = true; a.showInGuide(c, e.start) } else a.watch(c)
+            }
+            val line = ui.row(row.size(0, weight = 1f))
+            val programme = Programme(c.id, e.start, e.end, e.title)
+            val extra = when {
+                e.start > System.currentTimeMillis() -> ui.button("Record", Icon.RECORD) { a.scheduleRecording(c, programme) }
+                e.start > 0 && c.archiveDays > 0 -> ui.button("From start", Icon.RESTART) { a.startOver(c, programme) }
+                else -> null
+            }
+            extra?.let { it.tag = "extra:$i"; line.addView(it.size(WRAP, ui.px(70, 40), left = ui.px(14, 8))) }
+            wrapped(line, ui.px(8, 4))
+        }
+        screen.addView(list.size(MATCH, 0, 1f))
+        return screen
+    }
+
+    private fun events(): View {
+        val screen = frame()
+        val status = ui.text("", 20, 11, Palette.MUTED)
+        val note = ui.text("", 22, 13, Palette.MUTED, lines = 6).apply { gravity = Gravity.CENTER_HORIZONTAL }
+        val list = list()
+        var rows: List<Row> = emptyList()
+        var flat: List<EventFound> = emptyList()
+        // A single category, or a search, reads as a list; everything together as rows of cards.
+        val cards = !searching && a.filter == Filters.ALL && a.guideQuery.trim().length < 2
+        list.adapter = if (cards) Rows({ rows }) { row, _ -> shelf(row) } else Rows({ flat }) { e, _ -> line(e) }
+        fun show(all: List<EventFound>) {
+            val shown = current(all)
+            rows = rows(shown)
+            flat = shown
+            list.adapter?.notifyDataSetChanged()
+            val q = a.guideQuery.trim()
+            status.text = if (shown.isEmpty()) "" else count(shown.size, "event")
+            note.visibility = if (shown.isEmpty()) View.VISIBLE else View.GONE
+            val what = if (searching || a.filter == Filters.ALL) "special events" else a.filter.lowercase()
+            note.text = if (q.length >= 2) "Nothing found for \"$q\"\n\nNo programme or channel name in your list names it. The guide only covers the days your sources publish."
+                else "No $what in your guide data right now\n\nThe guide only covers the days your sources publish. Search by name to look through everything."
+            // Back from an event's channels: return to its card or row.
+            val at = if (cards) rows.indexOfFirst { r -> r.events.take(PER_ROW).any { it.tag == a.eventRow } } else shown.indexOfFirst { it.tag == a.eventRow }
+            if (at >= 0) {
+                val wanted = a.eventRow
+                a.eventRow = ""
+                list.scrollToPosition(at)
+                list.post { list.findViewWithTag<View>(wanted)?.requestFocus() }
+            }
+        }
+        fun update() {
+            val q = a.guideQuery.trim().let { if (it.length < 2) "" else it }
+            val channels = a.app.visible(Kind.LIVE).associateBy { it.id }
+            val profile = a.app.profile?.id.orEmpty()
+            val favorites = a.app.store.favorites(profile, Kind.LIVE)
+            val key = "$profile|$q|${a.app.store.guideSynced(profile)}|${channels.size}|${channels.keys.hashCode()}|${System.currentTimeMillis() / 300_000}"
+            val turn = ++latest
+            if (key == cacheKey) { show(cache); return }
+            status.text = "Looking through the guide…"
+            note.visibility = View.GONE
+            worker.execute {
+                if (turn != latest) return@execute
+                val result = runCatching { results(q, channels, favorites) }.getOrDefault(emptyList())
+                a.runOnUiThread {
+                    if (turn != latest) return@runOnUiThread
+                    if (q.isEmpty()) {
+                        // Redraw so the category counts appear beside their names.
+                        cacheKey = key
+                        cache = result
+                        if (!searching && a.guideQuery.trim().length < 2 && a.query == null) a.render() else show(result)
+                    } else show(result)
+                }
+            }
+        }
+        val box = ui.row()
+        box.background = ui.shape(Palette.BG, ui.px(12, 10), ui.px(3, 1))
+        box.setPadding(ui.px(18, 12), ui.px(4, 2), ui.px(8, 4), ui.px(4, 2))
+        box.addView(ui.icon(Icon.SEARCH, 28, 18))
+        val input = ui.field(a.guideQuery, "Find a match or show", "query") {
+            val wasCards = !searching && a.filter == Filters.ALL && a.guideQuery.trim().length < 2
+            a.guideQuery = it
+            // Typing turns the card rows into one list, and clearing turns it back.
+            if (wasCards != (!searching && a.filter == Filters.ALL && it.trim().length < 2)) a.render("query") else update()
+        }
+        input.background = null
+        box.addView(input.size(0, weight = 1f))
+        if (searching) {
+            box.addView(ui.button("", Icon.CLOSE) { a.onBackPressed() }.size(ui.px(56, 36), ui.px(52, 36)))
+            val back = ui.button("", Icon.BACK) { a.onBackPressed() }.apply { tag = "back" }
+            screen.addView(ui.row(back.size(ui.px(60, 40), ui.px(60, 40)), box.size(0, weight = 1f, left = ui.px(20, 10))))
+        } else {
+            screen.addView(ui.row(ui.text("Events", 46, 24, serif = true), box.size(0, weight = 1f, left = ui.px(30, 20))))
+        }
+        screen.addView(status.size(top = ui.px(14, 6), bottom = ui.px(10, 4)))
+        screen.addView(note.size(MATCH, top = ui.px(40, 16)))
+        list.tag = "content"
+        screen.addView(list.size(MATCH, 0, 1f))
+        update()
+        return screen
+    }
+
+    private fun open(e: EventFound) {
+        a.eventOpen = e
+        a.eventRow = e.tag
+        a.render("content")
+    }
+
+    /** A titled row of cards that scrolls sideways. */
+    private fun shelf(row: Row): View {
+        val cards = ui.row()
+        row.events.take(PER_ROW).forEach { e -> cards.addView(card(e).size(ui.px(420, 210), ui.px(230, 118), right = ui.px(16, 8))) }
+        val scroller = HorizontalScrollView(a)
+        scroller.isHorizontalScrollBarEnabled = false
+        scroller.addView(cards)
+        val more = if (row.events.size > PER_ROW) " · first $PER_ROW of ${row.events.size}" else " · ${row.events.size}"
+        val column = ui.column(ui.text(row.title + more, 24, 13, bold = true).size(bottom = ui.px(10, 5)), scroller.size(MATCH))
+        return wrapped(column, ui.px(22, 10))
+    }
+
+    private fun card(e: EventFound): View {
+        val now = System.currentTimeMillis()
+        val live = e.start in 1..now
+        val card = ui.column()
+        card.background = ui.focusable(Palette.PANEL, ui.px(14, 10))
+        card.setPadding(ui.px(20, 12), ui.px(14, 8), ui.px(20, 12), ui.px(14, 8))
+        val category = e.kinds.minByOrNull { it.ordinal }?.label.orEmpty()
+        val time = if (e.start == 0L) "Time not listed" else if (live) "LIVE · until ${a.clock(e.end)}" else "${day(e.start)} ${a.clock(e.start)}"
+        card.addView(ui.row(ui.text(category, 17, 9.5, Palette.MUTED).size(0, weight = 1f),
+            ui.text(time, 17, 9.5, if (live) Palette.NOW else Palette.ACCENT, bold = true).size(WRAP, left = ui.px(10, 4))).size(MATCH))
+        val teams = EventNames.teams(e.title)
+        // A match reads as two teams, one above the other.
+        val title = if (teams == null) e.title else e.title.split(Regex("""\s+(?:vs\.?|v\.?|×)\s+""", RegexOption.IGNORE_CASE)).joinToString("\n")
+        card.addView(ui.text(title, 24, 13.5, bold = true, lines = 3).size(MATCH, 0, 1f, top = ui.px(10, 5)))
+        card.addView(ui.text(channelCount(e), 18, 10.5, Palette.MUTED).size(top = ui.px(6, 3)))
+        card.tag = e.tag
+        ui.click(card) { open(e) }
+        return card
+    }
+
+    private fun line(e: EventFound): View {
+        val c = e.channels.first().channel
+        val row = ui.row()
+        row.background = ui.focusable(Palette.PANEL, ui.px(12, 10))
+        row.setPadding(ui.px(20, 12), ui.px(14, 8), ui.px(24, 14), ui.px(14, 8))
+        row.addView(ui.artwork(initials(c.name), a.app.logo(c), ui.px(62, 38), ui.px(62, 38), ui.px(12, 8), ui.px(20, 12), ImageView.ScaleType.FIT_CENTER))
+        row.addView(ui.column(ui.text(e.title, 23, 13.5, bold = true, lines = 2), ui.text("${channelCount(e)} · ${c.name}", 18, 11, Palette.MUTED).size(top = ui.px(6, 3)))
+            .size(0, weight = 1f, left = ui.px(20, 12)))
+        row.addView(times(e).size(WRAP, left = ui.px(20, 10)))
+        row.tag = e.tag
+        ui.click(row) { open(e) }
+        return wrapped(row, ui.px(8, 4))
+    }
+}

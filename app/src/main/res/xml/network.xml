@@ -1,0 +1,4 @@
+<network-security-config>
+    <!-- Providers very often serve plain http. -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>
