@@ -12,14 +12,14 @@ object FixtureMatch {
     private val filler = setOf("fc", "cf", "afc", "sc", "ac", "as", "cd", "ud", "club", "de", "the", "ssc", "vfl", "vfb", "tsg", "rc")
     /** Words too common to stand for a team on their own. */
     private val weak = setOf("united", "city", "town", "real", "sporting", "athletic", "atletico", "inter", "rovers", "county", "state", "new", "saint", "st", "rangers", "wanderers", "wednesday",
-        "madrid", "milan", "milano", "munich", "munchen", "albion", "hove", "germain")
+        "madrid", "milan", "milano", "munich", "munchen", "albion", "hove", "germain", "women", "womens", "ladies", "men", "reserves", "youth")
 
     private val aliases = mapOf(
         "manchester united" to listOf("man utd", "man united", "manchester utd"), "manchester city" to listOf("man city"),
         "tottenham hotspur" to listOf("tottenham", "spurs"), "wolverhampton wanderers" to listOf("wolves"),
         "paris saint germain" to listOf("psg", "paris sg"), "bayern munich" to listOf("bayern", "bayern munchen"),
         "bayern munchen" to listOf("bayern", "bayern munich"), "internazionale milano" to listOf("inter milan", "inter"),
-        "internazionale" to listOf("inter milan", "inter"), "atletico madrid" to listOf("atletico", "atl madrid"),
+        "internazionale" to listOf("inter milan", "inter"), "inter milan" to listOf("inter", "internazionale"), "atletico madrid" to listOf("atletico", "atl madrid"),
         "newcastle united" to listOf("newcastle", "newcastle utd"), "nottingham forest" to listOf("nottm forest"),
         "sheffield united" to listOf("sheffield utd", "sheff utd"), "sheffield wednesday" to listOf("sheffield wed", "sheff wed"),
     )

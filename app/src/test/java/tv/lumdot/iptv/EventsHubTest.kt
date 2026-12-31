@@ -105,6 +105,8 @@ class EventsHubTest {
         assertFalse(Follow(Follow.Kind.TEAM, "AC Milan").names("Inter Milan vs Roma"))
         assertTrue(Follow(Follow.Kind.TEAM, "AC Milan").names("Milan vs Roma"))
         assertFalse(Follow(Follow.Kind.TEAM, "Arsenal").names("Arsenal Women vs Chelsea"))
+        assertFalse(Follow(Follow.Kind.TEAM, "Arsenal Women").names("Chelsea Women vs Everton Women"))
+        assertTrue(Follow(Follow.Kind.TEAM, "Inter Milan").names("Inter vs Roma"))
     }
 
     @Test fun onlyADueReminderCanBeOpenedOnceAndTheKeyStaysOutOfBackups() {

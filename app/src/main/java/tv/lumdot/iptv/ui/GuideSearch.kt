@@ -414,6 +414,10 @@ class GuideSearchScreen(internal val a: MainActivity) {
             if (wasCards != (!searching && a.filter == Filters.ALL && it.trim().length < 2)) a.render("query") else update()
         }
         input.background = null
+        // A phone shows the keyboard as soon as the box takes focus, without a second tap.
+        input.setOnFocusChangeListener { v, focused ->
+            if (focused) v.post { a.getSystemService(android.view.inputmethod.InputMethodManager::class.java).showSoftInput(v, 0) }
+        }
         box.addView(input.size(0, weight = 1f))
         // Which kinds of event to show: lit when on, like the view buttons.
         val switches = mutableListOf<View>()

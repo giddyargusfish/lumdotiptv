@@ -160,6 +160,7 @@ class Store(context: Context) {
         // Backups carry no match-list key, so the one on this device stays.
         if (key0.isNotEmpty()) edit.putString("football-key", key0)
         for (key in values.keys()) {
+            if (key == "football-key") continue
             val v = values.getJSONObject(key)
             when (v.getString("t")) {
                 "b" -> edit.putBoolean(key, v.getBoolean("v"))
