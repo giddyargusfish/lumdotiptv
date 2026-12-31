@@ -4,6 +4,7 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
+import android.os.Build
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
@@ -19,6 +20,8 @@ import tv.lumdot.iptv.epg.EventNames
 import tv.lumdot.iptv.epg.Events
 import tv.lumdot.iptv.epg.Lineup
 import tv.lumdot.iptv.epg.Matcher
+import tv.lumdot.iptv.record.Reminder
+import tv.lumdot.iptv.record.Reminders
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import kotlin.math.abs
@@ -181,7 +184,7 @@ class GuideSearchScreen(private val a: MainActivity) {
         val back = ui.button("", Icon.BACK) { a.onBackPressed() }.apply { tag = "back" }
         screen.addView(ui.row(back.size(ui.px(60, 40), ui.px(60, 40)),
             ui.text(e.title, 30, 17, bold = true, lines = 2).size(0, weight = 1f, left = ui.px(20, 10)),
-            times(e).size(WRAP, left = ui.px(20, 10))))
+            times(e).size(WRAP, left = ui.px(20, 10))).also { bar -> remindButton(e)?.let { bar.addView(it.size(WRAP, ui.px(64, 40), left = ui.px(20, 10))) } })
         val hint = if (e.start in 1..now) "Pick a channel to open it in your player." else if (e.start == 0L) "Pick a channel to open it." else "Pick a channel to see it in the guide, or record it."
         screen.addView(ui.text("${channelCount(e)} · $hint", 20, 11, Palette.MUTED, lines = 2).size(top = ui.px(16, 8), bottom = ui.px(10, 4)))
         // Headings between the three ways a channel was found.
@@ -221,6 +224,37 @@ class GuideSearchScreen(private val a: MainActivity) {
         return screen
     }
 
+    /** For an event still to come: a reminder on its best channel, the first in the list. */
+    private fun remindButton(e: EventFound): View? {
+        val p = a.app.profile ?: return null
+        if (e.start <= System.currentTimeMillis()) return null
+        val best = e.channels.firstOrNull()?.channel ?: return null
+        val id = Reminders.id(p.id, e.title, e.start)
+        val set = Reminders.get(a, id) != null
+        return ui.button(if (set) "Reminder on" else "Remind me", Icon.CLOCK, primary = set) {
+            if (set) { Reminders.remove(a, id); a.message("Reminder removed") }
+            else {
+                Reminders.add(a, Reminder(id, p.id, best.id, best.name, best.group, e.title, e.start))
+                if (Build.VERSION.SDK_INT >= 33) a.requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
+                a.message(if (ui.tv) "You'll be asked 10 minutes before, while LumdotIPTV is open" else "You'll get a reminder about 10 minutes before")
+            }
+            a.render("remind")
+        }.apply { tag = "remind" }
+    }
+
+    /** How old the guide is, in words. */
+    private fun guideAge(): String {
+        val synced = a.app.store.guideSynced(a.app.profile?.id.orEmpty())
+        if (synced == 0L) return "The TV guide hasn't been downloaded yet."
+        val minutes = (System.currentTimeMillis() - synced) / 60_000
+        return "Guide updated " + when {
+            minutes < 2 -> "just now."
+            minutes < 60 -> "$minutes minutes ago."
+            minutes < 48 * 60 -> count((minutes / 60).toInt(), "hour") + " ago."
+            else -> "${minutes / 1440} days ago."
+        }
+    }
+
     /** Focuses a row once the list has drawn it, unless the user's focus is already somewhere else. */
     private fun focusWhenLaidOut(list: RecyclerView, pick: () -> View?) {
         var tries = 0
@@ -239,6 +273,10 @@ class GuideSearchScreen(private val a: MainActivity) {
         val status = ui.text("", 20, 11, Palette.MUTED)
         val note = ui.text("", 22, 13, Palette.MUTED, lines = 6).apply { gravity = Gravity.CENTER_HORIZONTAL }
         val list = list()
+        val sync = ui.button("Sync now", Icon.RESTART, primary = true) {
+            a.message("Refreshing the guide…")
+            a.app.refreshGuide(force = true) { a.message("Guide refreshed"); if (!a.isFinishing) a.render("content") }
+        }.apply { tag = "sync"; visibility = View.GONE }
         var rows: List<Row> = emptyList()
         var flat: List<EventFound> = emptyList()
         // A single category, or a search, reads as a list; everything together as rows of cards.
@@ -254,7 +292,8 @@ class GuideSearchScreen(private val a: MainActivity) {
             note.visibility = if (shown.isEmpty()) View.VISIBLE else View.GONE
             val what = if (searching || a.filter == Filters.ALL) "special events" else a.filter.lowercase()
             note.text = if (q.length >= 2) "Nothing found for \"$q\"\n\nNo programme or channel name in your list names it. The guide only covers the days your sources publish."
-                else "No $what in your guide data right now\n\nThe guide only covers the days your sources publish. Search by name to look through everything."
+                else "No $what in your guide data right now\n\n${guideAge()}\nThe guide only covers the days your sources publish. Search by name to look through everything."
+            sync.visibility = if (shown.isEmpty() && q.length < 2 && a.app.catalog != null) View.VISIBLE else View.GONE
             // Back from an event's channels: return to its card or row.
             val at = if (cards) rows.indexOfFirst { r -> r.events.take(PER_ROW).any { it.tag == a.eventRow } } else shown.indexOfFirst { it.tag == a.eventRow }
             if (at >= 0) {
@@ -274,6 +313,7 @@ class GuideSearchScreen(private val a: MainActivity) {
             if (key == cacheKey) { show(cache); return }
             status.text = "Looking through the guide…"
             note.visibility = View.GONE
+            sync.visibility = View.GONE
             worker.execute {
                 if (turn != latest) return@execute
                 val result = runCatching { results(q, channels, favorites) }.getOrDefault(emptyList())
@@ -309,6 +349,7 @@ class GuideSearchScreen(private val a: MainActivity) {
         }
         screen.addView(status.size(top = ui.px(14, 6), bottom = ui.px(10, 4)))
         screen.addView(note.size(MATCH, top = ui.px(40, 16)))
+        screen.addView(ui.row(ui.flex(), sync.size(WRAP, ui.px(64, 42)), ui.flex()).size(MATCH, top = ui.px(20, 10)))
         list.tag = "content"
         screen.addView(list.size(MATCH, 0, 1f))
         update()

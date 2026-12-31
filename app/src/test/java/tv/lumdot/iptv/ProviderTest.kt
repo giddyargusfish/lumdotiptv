@@ -190,7 +190,7 @@ class ProviderTest {
         val kept = Jobs(context)
         kept.save(job("10", "cmd x"))
         assertEquals("cmd x", kept.all().first().link)
-        assertEquals("LumdotIPTV/0.4.0", Http.USER_AGENT)
+        assertEquals("LumdotIPTV/0.5.0", Http.USER_AGENT)
     }
 
     @Test fun refusedBookedLinkIsReplacedOnce() {

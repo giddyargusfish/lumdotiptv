@@ -105,7 +105,7 @@ class ScreensTest {
             while (v !is android.widget.ScrollView) v = v.parent
             v.scrollTo(0, v.getChildAt(0).height) }
         toEnd(); shoot(a, "$prefix-8d-update")
-        val newer = tv.lumdot.iptv.data.Release("0.4.1", "https://example.invalid/a.apk", 1, "")
+        val newer = tv.lumdot.iptv.data.Release("0.5.1", "https://example.invalid/a.apk", 1, "")
         tv.lumdot.iptv.data.Updates.set(tv.lumdot.iptv.data.UpdateState.Available(newer))
         toEnd(); shoot(a, "$prefix-8e-update-found")
         assert(at("update-install").isEnabled) { "install still grey" }
@@ -122,7 +122,7 @@ class ScreensTest {
         assert(asked?.action == android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES) { "opened ${asked?.action}" }
         assert(asked!!.dataString == "package:${context.packageName}") { "data ${asked.dataString}" }
         val waiting = context.getSharedPreferences("update-pending", 0)
-        assert(waiting.getString("version", null) == "0.4.1") { "nothing waiting" }
+        assert(waiting.getString("version", null) == "0.5.1") { "nothing waiting" }
         org.robolectric.Shadows.shadowOf(a.packageManager).setCanRequestPackageInstalls(true)
         tv.lumdot.iptv.data.Updates.state = tv.lumdot.iptv.data.UpdateState.Idle
         val sessions = a.packageManager.packageInstaller.allSessions.size
@@ -167,6 +167,24 @@ class ScreensTest {
         assert(a.window.decorView.findViewsByPrefix("favorite-mark").isNotEmpty())
         val firstLive = a.window.decorView.findViewsByPrefix("event:").first().texts()
         assert(firstLive.any { it.startsWith("Grand Prix Qualifying") }) { "favourite not first: $firstLive" }
+        // A coming event offers a reminder, which can be set and taken back.
+        a.window.decorView.findViewsByPrefix("event:").first { (it.tag as String).contains("Sprint") }.performClick(); settle()
+        a.window.decorView.findViewWithTag<View>("remind").performClick(); settle(); shoot(a, "$prefix-30-remind")
+        val reminder = tv.lumdot.iptv.record.Reminders.id("p1", "Grand Prix Sprint", a.eventOpen!!.start)
+        assert(tv.lumdot.iptv.record.Reminders.get(context, reminder)?.channel == "http://example.invalid/live/3.ts")
+        tv.lumdot.iptv.record.Reminders.restore(context)
+        assert(tv.lumdot.iptv.record.Reminders.get(context, reminder) != null)
+        a.reminderDue(tv.lumdot.iptv.record.Reminders.get(context, reminder)!!); shootDialog("$prefix-31-due")
+        org.robolectric.shadows.ShadowDialog.getLatestDialog().dismiss()
+        a.window.decorView.findViewWithTag<View>("remind").performClick(); settle()
+        assert(tv.lumdot.iptv.record.Reminders.get(context, reminder) == null)
+        a.onBackPressed(); settle()
+        a.go(Tab.LIVE); settle(); shoot(a, "$prefix-32-favorites")
+        assert(a.window.decorView.findViewsByPrefix("fav:").isNotEmpty())
+        a.app.guide.clear("p1"); a.app.store.setGuideSynced("p1", System.currentTimeMillis() - 3 * 3_600_000L)
+        a.go(Tab.EVENTS); settle(); shoot(a, "$prefix-33-noevents")
+        assert(a.window.decorView.findViewWithTag<View>("sync").visibility == View.VISIBLE)
+        a.app.guide.add("p1", "http://example.invalid/live/3.ts", 0, "t", tv.lumdot.iptv.data.Programme("c3", soon, soon + 3_600_000, "Grand Prix Sprint"))
         a.app.store.toggleFavorite("p1", Kind.LIVE, "http://example.invalid/live/3.ts"); a.go(Tab.LIVE); settle()
         a.app.store.setPin("1234"); a.app.store.toggleLock("p1", Kind.LIVE, "http://example.invalid/live/1.ts")
         a.go(Tab.LIVE); shoot(a, "$prefix-12-hidden")

@@ -110,6 +110,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        if (shown === this) shown = null
         handler.removeCallbacks(idleCheck)
         handler.removeCallbacks(recordCheck)
         super.onPause()
@@ -119,7 +120,9 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         ui = Ui(this)
         app = App(this)
+        takeReminder(intent)
         app.onChange = {
+            openReminded()
             val typing = page is Page.ProfileForm || page is Page.GuideSearch || (page is Page.Home && (tab == Tab.SETTINGS || tab == Tab.EVENTS && guideQuery.isNotEmpty()))
             if (!typing) render()
         }
@@ -139,6 +142,46 @@ class MainActivity : Activity() {
         render()
         resumeUpdate()
         handler.post(recordCheck)
+        shown = this
+        openReminded()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        takeReminder(intent)
+        openReminded()
+    }
+
+    /** The channel a tapped reminder asked for, kept until its list has loaded. */
+    private var reminded: Pair<String, String>? = null
+
+    private fun takeReminder(intent: Intent?) {
+        val profile = intent?.getStringExtra("profile") ?: return
+        val channel = intent.getStringExtra("channel") ?: return
+        intent.removeExtra("profile")
+        reminded = profile to channel
+    }
+
+    private fun openReminded() {
+        val (profile, channel) = reminded ?: return
+        if (app.profile?.id != profile) {
+            val wanted = app.store.profiles().firstOrNull { it.id == profile }
+            if (wanted == null) reminded = null else { app.store.activeId = wanted.id; app.open(wanted) }
+            return
+        }
+        if (app.catalog == null) return
+        reminded = null
+        // Locked and hidden channels are not in this list.
+        app.visible(Kind.LIVE).firstOrNull { it.id == channel }?.let { watch(it) } ?: message("That channel isn't available")
+    }
+
+    /** A reminder came due while the app is on screen. */
+    fun reminderDue(r: tv.lumdot.iptv.record.Reminder) {
+        if (isFinishing) return
+        confirm(r.title, tv.lumdot.iptv.record.Reminders.words(this, r), "Watch") {
+            reminded = r.profile to r.channel
+            openReminded()
+        }
     }
 
     private fun closeRelockedContent() {
@@ -254,6 +297,8 @@ class MainActivity : Activity() {
         const val REQUEST_RESTORE = 11
         const val REQUEST_PLAYLIST = 12
         const val REQUEST_GUIDE = 13
+        /** The activity while it is on screen. */
+        var shown: MainActivity? = null
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
