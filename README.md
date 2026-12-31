@@ -12,11 +12,11 @@ LumdotIPTV ships no channels or content. You add your own provider or playlist.
 
 ## Features
 
-- **Sources:** Xtream Codes, M3U (link or file) and Stalker portal, with several profiles.
+- **Sources:** Xtream Codes, M3U (link, file or pasted text) and Stalker portal, with several profiles.
 - **Live TV, movies and series:** categories, search, favorites, Recently Watched, Recently Added and watched marks.
 - **Programme guide:** free built-in XMLTV sources matched by country and refreshed daily, your own XMLTV URL, or an imported XMLTV file. Catch-up where the provider offers it.
 - **Events:** sports, awards, holiday specials, fashion shows, concerts and galas found in the guide, with the channels of yours that carry them. A "Starting soon" row shows the next hour, and events on favorite channels come first, marked with a heart.
-- **Recordings and downloads:** scheduled recordings, movie and catch-up downloads.
+- **Recordings and downloads:** scheduled recordings, movie, episode and catch-up downloads.
 - **Parental lock:** hide channels, titles and categories behind a PIN.
 - **Backup and restore** of profiles, favorites and settings.
 - **Movie and series info** from TMDB, with your own API key.

@@ -220,6 +220,9 @@ http://h/series/3.mp4
         assertTrue(sports !in kinds("Grand Prix", "Film"))
         assertTrue(sports in kinds("Rovers vs United", "Sports"))
         assertTrue(sports !in kinds("Rovers vs United", "Sports non-event"))
+        assertTrue(sports !in kinds("NFL Total Access", "Sports non-event"))
+        assertTrue(holiday in kinds("Christmas Kitchen", "Culinária"))
+        assertTrue(gala !in kinds("The Gala Dinner", "Filmes e séries"))
         assertTrue(sports !in kinds("Rovers vs United", ""))
         // Missing or unknown tags leave the title rules in charge.
         assertTrue(holiday !in kinds("A Christmas Carol", "Entertainment"))

@@ -43,9 +43,9 @@ object Events {
     /** A programme this long on a general channel, named like a film, is taken to be one. */
     private const val FILM_MINUTES = 70
 
-    private val filmTags = words("movies?", "films?", "filme", "feature film", "cine", "película", "sinema", "фильм")
-    private val sportTags = words("sports?", "desporto", "deportes?", "football", "soccer")
-    private val foodTags = words("food", "cook\\p{L}*", "cocina", "cuisine")
+    private val filmTags = words("movies?", "films?", "filmes?", "spielfilm", "feature film", "cine", "película", "sinema", "фильм")
+    private val sportTags = words("sports?", "desportos?", "futebol", "спорт", "deportes?", "football", "soccer")
+    private val foodTags = words("food", "cook\\p{L}*", "cocina", "cuisine", "culin\\p{L}*")
     private val storyTags = words("drama", "crime", "mystery", "krimi", "thriller")
 
     private val fashion = words("fashion show", "fashion week", "victoria.?s secret", "met gala", "haute couture", "runway show", "d[eé]fil[eé] de mode")
@@ -64,11 +64,13 @@ object Events {
         val tags = category.lowercase().split('|').map { it.trim() }.filter { it.isNotEmpty() }
         fun tagged(words: Regex) = tags.any { words.containsMatchIn(it) }
         val filmTag = tagged(filmTags)
-        val sportTag = tagged(sportTags) && tags.none { "non-event" in it }
+        // A "non-event" tag is the guide saying outright that this is talk about sport.
+        val nonEvent = tags.any { "non-event" in it }
+        val sportTag = tagged(sportTags) && !nonEvent
         val foodTag = tagged(foodTags)
         val out = HashSet<EventKind>()
         val sport = competitions.containsMatchIn(t) || (onSportsChannel.containsMatchIn(t) && (sportTag || sportsChannel.containsMatchIn(channel.lowercase())))
-        if (sport && !filmTag && !aboutSport.containsMatchIn(t) && !movieChannel.containsMatchIn(channel.lowercase())) out.add(EventKind.SPORTS)
+        if (sport && !nonEvent && !filmTag && !aboutSport.containsMatchIn(t) && !movieChannel.containsMatchIn(channel.lowercase())) out.add(EventKind.SPORTS)
         if (awards.containsMatchIn(t)) out.add(EventKind.AWARDS)
         val film = filmTag || minutes >= FILM_MINUTES && !foodTag && filmWords.containsMatchIn(t) && !occasion.containsMatchIn(t)
         if (holiday.containsMatchIn(t) && !film && !movieChannel.containsMatchIn(channel.lowercase())) out.add(EventKind.HOLIDAY)
