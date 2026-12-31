@@ -78,6 +78,8 @@ object Reminders {
     /** Nothing is said about a channel that has been locked or hidden since. */
     fun mayShow(context: Context, r: Reminder, unlocked: Boolean): Boolean {
         val store = Store(context)
+        // Its playlist may have been removed since.
+        if (store.profiles().none { it.id == r.profile }) return false
         if (r.group in store.hiddenCategories(r.profile, Kind.LIVE)) return false
         if (!store.hasPin || unlocked) return true
         return r.channel !in store.locked(r.profile, Kind.LIVE) && r.group !in store.lockedCategories(r.profile, Kind.LIVE)

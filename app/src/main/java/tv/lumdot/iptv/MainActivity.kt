@@ -145,6 +145,8 @@ class MainActivity : Activity() {
         if (app.relockIfIdle()) closeRelockedContent()
         handler.postDelayed(idleCheck, 30_000)
         tv.lumdot.iptv.record.Scheduler.restore(this)
+        // Some devices drop alarms when the app is force-stopped.
+        tv.lumdot.iptv.record.Reminders.restore(this)
         app.refreshNowNext()
         render()
         resumeUpdate()

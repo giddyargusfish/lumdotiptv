@@ -89,6 +89,16 @@ class EventsHubTest {
         assertNull(Follow.load("nonsense"))
     }
 
+    @Test fun aRemovedPlaylistRemindsNobody() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = tv.lumdot.iptv.data.Store(context)
+        store.saveProfile(tv.lumdot.iptv.data.Profile("p1", tv.lumdot.iptv.data.SourceType.M3U_FILE, "Home", "/x.m3u"))
+        val r = tv.lumdot.iptv.record.Reminder("p1|1|Final", "p1", "c", "One", "Sports", "Final", 1)
+        assertTrue(tv.lumdot.iptv.record.Reminders.mayShow(context, r, false))
+        store.removeProfile("p1")
+        assertFalse(tv.lumdot.iptv.record.Reminders.mayShow(context, r, false))
+    }
+
     @Test fun newMoviesNeedToBeFilmsAndNew() {
         val tags = "Movie|${Events.NEW_TAG}"
         assertTrue(EventKind.MOVIES in Events.kinds("The Long Road", "Cinema One", 110, tags))
