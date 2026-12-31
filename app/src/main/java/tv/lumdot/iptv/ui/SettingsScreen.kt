@@ -1,6 +1,7 @@
 package tv.lumdot.iptv.ui
 
 import android.content.Intent
+import android.os.Build
 import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
@@ -9,6 +10,8 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import tv.lumdot.iptv.*
+import tv.lumdot.iptv.data.UpdateState
+import tv.lumdot.iptv.data.Updates
 import tv.lumdot.iptv.epg.GuideImport
 import tv.lumdot.iptv.source.Tmdb
 import java.util.TimeZone
@@ -100,9 +103,11 @@ class SettingsScreen(private val a: MainActivity) {
 
         card("Language", "App language", buttons(button("English ▾") {}))
 
+        updateCard()
+
         // TV: Timezone, Metadata, Recently Watched and Language on the left; the rest on the right. Phone: in pairs.
-        val left = if (ui.tv) listOf(0, 1, 2, 6) else listOf(0, 1, 4, 5)
-        val right = if (ui.tv) listOf(3, 4, 5) else listOf(2, 3, 6)
+        val left = if (ui.tv) listOf(0, 1, 2, 6, 7) else listOf(0, 1, 4, 5)
+        val right = if (ui.tv) listOf(3, 4, 5) else listOf(2, 3, 6, 7)
         fun columnOf(indexes: List<Int>) = ui.column().apply { indexes.forEach { addView(cards[it].size(MATCH, bottom = ui.px(18, 9))) } }
         val both = ui.row(columnOf(left).size(0, weight = 1f), columnOf(right).size(0, weight = 1f, left = ui.px(20, 9)))
         both.gravity = Gravity.TOP
@@ -111,6 +116,44 @@ class SettingsScreen(private val a: MainActivity) {
         // Choosing a section in column 2 brings its card into view.
         scroll.post { cards.getOrNull(a.settingsSection)?.let { if (a.settingsSection > 0) scroll.smoothScrollTo(0, it.top) } }
         return screen
+    }
+
+    /**
+     * Two buttons that stay put: checking, and getting what the check found. The second is grey until there is
+     * a newer release. Neither is disabled while busy, so the remote's focus stays where it was.
+     */
+    private fun updateCard() {
+        Updates.changed = { if (a.tab == Tab.SETTINGS && !a.isDestroyed) a.render(a.window.decorView.findFocus()?.tag as? String) }
+        val s = Updates.state
+        val busy = s == UpdateState.Checking || s is UpdateState.Downloading
+        val status = when (s) {
+            UpdateState.Idle -> null
+            UpdateState.Checking -> "Checking…"
+            UpdateState.Current -> "You have the latest version."
+            is UpdateState.Available -> "Version ${s.release.version} is available."
+            is UpdateState.Downloading -> "Downloading version ${s.release.version}…"
+            is UpdateState.Ready -> s.note.ifEmpty { "Version ${s.release.version} is downloaded." }
+            is UpdateState.Failed -> s.message
+        }
+        val check = button("Check for updates", tag = "update-check") { if (!busy) a.checkForUpdate() }
+        val get: Pair<String, (() -> Unit)?> = when (s) {
+            is UpdateState.Available -> "Download and install" to { a.downloadUpdate(s.release) }
+            is UpdateState.Downloading -> "Downloading…" to {}
+            is UpdateState.Ready -> "Install" to { a.installUpdate(s.release, s.file) }
+            is UpdateState.Failed -> "Download and install" to s.release?.let { r -> { a.downloadUpdate(r) } }
+            else -> "Download and install" to null
+        }
+        val install = button(get.first, tag = "update-install") { get.second?.invoke() }
+        if (get.second == null) {
+            install.isEnabled = false
+            install.isFocusable = false
+            install.alpha = 0.4f
+        }
+        // Words go above the buttons: the card is last, and what is below the focused button can be off screen.
+        val content = arrayListOf<View>()
+        status?.let { content.add(ui.text(it, 17, 11, lines = 6)) }
+        content.add(buttons(check, install))
+        card("Update", "Version ${BuildConfig.VERSION_NAME} is installed.", *content.toTypedArray())
     }
 
     private fun pick(intent: Intent, request: Int) {

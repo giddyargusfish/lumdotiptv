@@ -1,5 +1,6 @@
 package tv.lumdot.iptv
 
+import tv.lumdot.iptv.ui.resumeUpdate
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -94,9 +95,44 @@ class ScreensTest {
         a.go(Tab.SERIES); a.show(Page.Detail(a.app.visible(Kind.SERIES).first())); shoot(a, "$prefix-6-series")
         a.go(Tab.DOWNLOADS); shoot(a, "$prefix-7-downloads")
         a.go(Tab.SETTINGS); shoot(a, "$prefix-8-settings")
+        // The Update card: before a check, and with a newer release on offer.
+        a.settingsSection = 7; a.render(); settle()
+        fun at(tag: String) = a.window.decorView.findViewWithTag<View>(tag)
+        assert(!at("update-install").isEnabled) { "install enabled before a check" }
+        if (prefix == "tv") assert(at("update-check").requestFocus()) { "check not focusable" }
+        // The card is the last one; bring the whole of it into the picture.
+        fun toEnd() { settle(); var v: android.view.ViewParent = at("update-check").parent
+            while (v !is android.widget.ScrollView) v = v.parent
+            v.scrollTo(0, v.getChildAt(0).height) }
+        toEnd(); shoot(a, "$prefix-8d-update")
+        val newer = tv.lumdot.iptv.data.Release("0.4.1", "https://example.invalid/a.apk", 1, "")
+        tv.lumdot.iptv.data.Updates.set(tv.lumdot.iptv.data.UpdateState.Available(newer))
+        toEnd(); shoot(a, "$prefix-8e-update-found")
+        assert(at("update-install").isEnabled) { "install still grey" }
+        if (prefix == "tv") assert(a.window.decorView.findFocus()?.tag == "update-check") { "update focus: ${a.window.decorView.findFocus()?.tag}" }
+        // Install without the permission goes straight to the switch, then carries on when the viewer is back.
+        val apk = File(context.filesDir, "u.apk").apply { writeText("x") }
+        tv.lumdot.iptv.data.Updates.set(tv.lumdot.iptv.data.UpdateState.Ready(newer, apk))
+        toEnd(); shoot(a, "$prefix-8f-update-ready")
+        val shadow = org.robolectric.Shadows.shadowOf(a)
+        while (shadow.nextStartedActivity != null) Unit
+        org.robolectric.Shadows.shadowOf(a.packageManager).setCanRequestPackageInstalls(false)
+        at("update-install").performClick()
+        val asked = shadow.nextStartedActivity
+        assert(asked?.action == android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES) { "opened ${asked?.action}" }
+        assert(asked!!.dataString == "package:${context.packageName}") { "data ${asked.dataString}" }
+        val waiting = context.getSharedPreferences("update-pending", 0)
+        assert(waiting.getString("version", null) == "0.4.1") { "nothing waiting" }
+        org.robolectric.Shadows.shadowOf(a.packageManager).setCanRequestPackageInstalls(true)
+        tv.lumdot.iptv.data.Updates.state = tv.lumdot.iptv.data.UpdateState.Idle
+        val sessions = a.packageManager.packageInstaller.allSessions.size
+        a.resumeUpdate(); settle()
+        assert(waiting.getString("version", null) == null) { "still waiting" }
+        assert(a.packageManager.packageInstaller.allSessions.size > sessions || tv.lumdot.iptv.data.Updates.state is tv.lumdot.iptv.data.UpdateState.Ready) { "install not resumed" }
+        tv.lumdot.iptv.data.Updates.state = tv.lumdot.iptv.data.UpdateState.Idle; a.settingsSection = 0; a.render()
         tv.lumdot.iptv.epg.GuideImport.file(context).apply { parentFile!!.mkdirs(); writeText("<tv/>") }
         a.app.store.importedGuideName = "LumdotIPTV-my-channels.xml.gz"; a.render(); shoot(a, "$prefix-8b-imported")
-        a.settingsSection = 3; a.render(); shoot(a, "$prefix-8c-imported-card")
+        a.settingsSection = 3; a.render()
         a.settingsSection = 0; a.app.store.importedGuideName = null; tv.lumdot.iptv.epg.GuideImport.file(context).delete()
         a.show(Page.Profiles); shoot(a, "$prefix-9-profiles")
 

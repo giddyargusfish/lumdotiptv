@@ -137,6 +137,7 @@ class MainActivity : Activity() {
         tv.lumdot.iptv.record.Scheduler.restore(this)
         app.refreshNowNext()
         render()
+        resumeUpdate()
         handler.post(recordCheck)
     }
 

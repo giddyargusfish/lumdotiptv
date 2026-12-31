@@ -90,6 +90,7 @@ class ProviderTest {
                 path == "/hls/a.ts" -> "AAAA".toByteArray()
                 path == "/hls/b.ts" -> "BBBB".toByteArray()
                 path == "/live/7.ts" -> payload
+                path == "/update.apk" -> payload
                 else -> { status = 404; ByteArray(0) }
             }
             return status to body
@@ -189,7 +190,7 @@ class ProviderTest {
         val kept = Jobs(context)
         kept.save(job("10", "cmd x"))
         assertEquals("cmd x", kept.all().first().link)
-        assertEquals("LumdotIPTV/0.3.1", Http.USER_AGENT)
+        assertEquals("LumdotIPTV/0.4.0", Http.USER_AGENT)
     }
 
     @Test fun refusedBookedLinkIsReplacedOnce() {
@@ -266,5 +267,45 @@ class ProviderTest {
         assertEquals(JobState.DONE, jobs.get(manual.id)!!.state)
         assertEquals(JobState.PAUSED, jobs.get(film.id)!!.state)
         assertTrue(jobs.get(missed.id)!!.error.startsWith("Missed"))
+    }
+
+    @Test fun updateIsFoundFetchedAndChecked() {
+        val sum = java.security.MessageDigest.getInstance("SHA-256").digest(payload).joinToString("") { "%02x".format(it) }
+        fun json(tag: String) = """{"tag_name":"$tag","assets":[
+            {"name":"App-universal.apk","size":300000,"digest":"sha256:$sum","browser_download_url":"$base/update.apk"},
+            {"name":"App-arm64-v8a.apk","size":300000,"digest":"sha256:$sum","browser_download_url":"$base/update.apk"},
+            {"name":"notes.txt","size":1,"browser_download_url":"$base/notes"}]}"""
+        Updates.source = "$base/latest"
+        assertNull(Updates.parse(json("v0.4.0"), "0.4.0", listOf("arm64-v8a")))
+        assertNull(Updates.parse(json("v0.3.9"), "0.4.0", listOf("arm64-v8a")))
+        assertTrue(Updates.newer("0.10.0", "0.9.1"))
+        val release = Updates.parse(json("v0.4.1"), "0.4.0", listOf("arm64-v8a"))!!
+        assertEquals("0.4.1", release.version)
+        val folder = File(context.cacheDir, "update")
+        val apk = Updates.download(release, folder)
+        assertArrayEquals(payload, apk.readBytes())
+        // A file that doesn't match what the release says is thrown away.
+        assertThrows(java.io.IOException::class.java) { Updates.download(release.copy(sha256 = "0".repeat(64)), folder) }
+        assertThrows(java.io.IOException::class.java) { Updates.download(release.copy(size = 10), folder) }
+        assertEquals(0, folder.listFiles()!!.size)
+        Updates.source = Updates.LATEST
+    }
+
+    @Test fun installGoesThroughTheSystemInstallerAndFailsWithDirections() {
+        val release = Release("0.4.1", "$base/update.apk", 4, "")
+        val file = File(context.cacheDir, "u.apk").apply { writeText("apk!") }
+        fun status(code: Int, confirm: android.content.Intent? = null) = tv.lumdot.iptv.ui.InstallReceiver().onReceive(context,
+            android.content.Intent().putExtra("version", "0.4.1").putExtra("path", file.path)
+                .putExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, code).putExtra(android.content.Intent.EXTRA_INTENT, confirm))
+        // The system asks the user: its own confirmation screen is opened.
+        status(android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION, android.content.Intent("test.CONFIRM"))
+        val app = context.applicationContext as android.app.Application
+        assertEquals("test.CONFIRM", org.robolectric.Shadows.shadowOf(app).nextStartedActivity.action)
+        status(android.content.pm.PackageInstaller.STATUS_FAILURE_ABORTED)
+        assertTrue((Updates.state as UpdateState.Ready).note.contains("cancelled"))
+        status(android.content.pm.PackageInstaller.STATUS_FAILURE)
+        assertTrue((Updates.state as UpdateState.Ready).note.contains("Choose Install"))
+        assertEquals(release.version, (Updates.state as UpdateState.Ready).release.version)
+        Updates.state = UpdateState.Idle
     }
 }

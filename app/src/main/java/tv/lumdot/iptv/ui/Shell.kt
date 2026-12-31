@@ -10,7 +10,7 @@ import androidx.recyclerview.widget.RecyclerView
 import tv.lumdot.iptv.*
 import tv.lumdot.iptv.data.Kind
 
-val SETTINGS_SECTIONS = listOf("Timezone", "Metadata", "Recently Watched", "TV guide", "Backup", "Parental lock", "Language")
+val SETTINGS_SECTIONS = listOf("Timezone", "Metadata", "Recently Watched", "TV guide", "Backup", "Parental lock", "Language", "Update")
 
 /** The two-column drawer and the content beside it. */
 class Shell(private val a: MainActivity) {
@@ -25,7 +25,7 @@ class Shell(private val a: MainActivity) {
             ((page is Page.Guide || page is Page.GuideSearch) && !ui.tv)
         if (!bare) {
             root.addView(mainMenu().size(ui.px(104, 56), MATCH))
-            root.addView(filterColumn().size(ui.px(376, 153), MATCH))
+            root.addView(filterColumn().size(ui.px(310, 153), MATCH))
         }
         val content = when (page) {
             is Page.Profiles -> ProfilesScreen(a).build()
