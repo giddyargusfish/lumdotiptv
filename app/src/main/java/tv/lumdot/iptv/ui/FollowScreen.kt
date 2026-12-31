@@ -56,7 +56,7 @@ class FollowScreen(private val a: MainActivity) {
 
         for (sport in Sports.ALL) {
             heading(sport.name)
-            page.addView(strip(listOf(chip("All ${sport.name.lowercase()}", Follow(Follow.Kind.SPORT, sport.name))) +
+            page.addView(strip(listOf(chip("All ${sport.name.lowercase().replace("american", "American")}", Follow(Follow.Kind.SPORT, sport.name))) +
                 sport.leagues.map { chip(it.name, Follow(Follow.Kind.LEAGUE, it.name)) }))
         }
 

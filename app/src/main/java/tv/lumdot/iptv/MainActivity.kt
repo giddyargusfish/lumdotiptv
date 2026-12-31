@@ -198,7 +198,7 @@ class MainActivity : Activity() {
     }
 
     fun go(newTab: Tab) {
-        if (newTab == Tab.EVENTS) { guideQuery = ""; eventRow = "" }
+        if (newTab == Tab.EVENTS) { guideQuery = ""; eventRow = ""; if (eventsView == EventsView.FOLLOW) eventsView = EventsView.LIST }
         eventOpen = null
         fromEvents = false
         tab = newTab
@@ -217,6 +217,7 @@ class MainActivity : Activity() {
 
     fun pick(filter: String) {
         filters[tab] = filter
+        if (tab == Tab.EVENTS && eventsView == EventsView.FOLLOW) eventsView = EventsView.LIST
         if (page is Page.Detail) page = Page.Home
         panel = null
         render("filter:$filter")
