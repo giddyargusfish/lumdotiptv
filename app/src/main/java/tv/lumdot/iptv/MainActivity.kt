@@ -33,6 +33,8 @@ sealed class Page {
     data class Detail(val item: Item) : Page()
 }
 
+enum class EventsView { LIST, CALENDAR, FOLLOW }
+
 class MainActivity : Activity() {
     lateinit var app: App
     lateinit var ui: Ui
@@ -55,6 +57,11 @@ class MainActivity : Activity() {
     /** The event whose channels are showing, and the list row to return to. */
     var eventOpen: tv.lumdot.iptv.ui.EventFound? = null
     var eventRow = ""
+    /** The Events page's view: list, calendar or the follow page. */
+    var eventsView = EventsView.LIST
+    /** Months from this one, and the day picked in the calendar (0 is today). */
+    var eventsMonth = 0
+    var eventsDay = 0L
 
     /** Searches events from the guide; Back returns to where it was opened from. */
     fun openEvents() {
@@ -226,7 +233,7 @@ class MainActivity : Activity() {
     fun render(focus: String? = null) {
         val wanted = focus ?: currentFocus?.tag as? String
         // Lists keep their place when the same screen is rebuilt.
-        val key = "$tab|$filter|$sort|$query|$page|$settingsSection"
+        val key = "$tab|$filter|$sort|$query|$page|$settingsSection|$eventsView"
         val saved = if (key == shownKey) shownRoot?.let { root -> scrollers(root).map { it.saved() } } else null
         val root = Shell(this).build()
         setContentView(root)
@@ -268,6 +275,7 @@ class MainActivity : Activity() {
             page is Page.ProfileForm -> { draft = null; page = Page.Profiles; render() }
             page is Page.Guide && fromEvents -> { fromEvents = false; tab = Tab.EVENTS; page = Page.Home; render("content") }
             page is Page.Home && tab == Tab.EVENTS && eventOpen != null -> { eventOpen = null; render("content") }
+            page is Page.Home && tab == Tab.EVENTS && eventsView == EventsView.FOLLOW -> { eventsView = EventsView.LIST; render("follow") }
             page is Page.Home && tab == Tab.EVENTS && guideQuery.isNotEmpty() -> { guideQuery = ""; render("query") }
             page is Page.GuideSearch && eventOpen != null -> { eventOpen = null; render("back") }
             page is Page.GuideSearch -> { page = eventsBack; render(if (eventsBack is Page.Home) "events" else "search") }

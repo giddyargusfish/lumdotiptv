@@ -138,6 +138,13 @@ class GuideDb(context: Context, name: String? = "guide.db") : SQLiteOpenHelper(c
         "SELECT DISTINCT listing FROM programme WHERE profile=? AND channel=? ORDER BY rank", arrayOf(profile, channel)
     ).use { c -> generateSequence { if (c.moveToNext()) c.getString(0) else null }.toList() }
 
+    /** Every programme that is on between [from] and [to], for matching against a match list. */
+    fun titles(profile: String, from: Long, to: Long, each: (channel: String, start: Long, stop: Long, title: String) -> Unit) {
+        readableDatabase.rawQuery("SELECT channel, start, stop, title FROM programme WHERE profile=? AND stop>$from AND start<$to", arrayOf(profile)).use { c ->
+            while (c.moveToNext()) each(c.getString(0), c.getLong(1), c.getLong(2), c.getString(3))
+        }
+    }
+
     /** Current and coming programmes that [accept] takes, soonest first. */
     fun upcoming(profile: String, from: Long, limit: Int, accept: (channel: String, title: String, minutes: Long, category: String) -> Boolean): List<Programme> {
         val out = ArrayList<Programme>()

@@ -179,6 +179,23 @@ class ScreensTest {
         a.window.decorView.findViewWithTag<View>("remind").performClick(); settle()
         assert(tv.lumdot.iptv.record.Reminders.get(context, reminder) == null)
         a.onBackPressed(); settle()
+        // A match list entry is tied to the programme and channel that name both sides.
+        val format = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+        java.io.File(context.filesDir, "fixtures").apply { mkdirs() }.resolve("football.json").writeText(
+            """{"matches":[{"utcDate":"${format.format(java.util.Date())}","status":"TIMED","competition":{"code":"PL"},"homeTeam":{"name":"Rovers FC","shortName":"Rovers"},"awayTeam":{"name":"United FC","shortName":"United"}}]}""")
+        a.app.store.footballKey = "test"
+        a.window.decorView.findViewWithTag<View>("follow").performClick(); settle()
+        a.window.decorView.findViewWithTag<View>("follow:LEAGUE|Premier League").performClick(); settle()
+        a.window.decorView.findViewWithTag<View>("follow:LEAGUE|Formula 1").performClick(); settle(); shoot(a, "$prefix-35-follow")
+        a.onBackPressed(); settle(); shoot(a, "$prefix-36-following")
+        assert(a.window.decorView.texts().any { it.startsWith("Following: Premier League") }) { "no followed row: " + a.window.decorView.texts() }
+        a.window.decorView.findViewWithTag<View>("view-calendar").performClick(); settle(); shoot(a, "$prefix-34-calendar")
+        assert(a.window.decorView.findViewsByPrefix("event:").isNotEmpty()) { "nothing on today" }
+        a.window.decorView.findViewWithTag<View>("view-list").performClick(); settle()
+        a.window.decorView.findViewWithTag<View>("switch:sports").performClick(); settle()
+        assert(a.window.decorView.findViewsByPrefix("event:").none { (it.tag as String).contains("Sprint") }) { "sports still shown" }
+        a.window.decorView.findViewWithTag<View>("switch:sports").performClick(); settle()
+        a.app.store.footballKey = ""
         a.go(Tab.LIVE); settle(); shoot(a, "$prefix-32-favorites")
         assert(a.window.decorView.findViewsByPrefix("fav:").isNotEmpty())
         a.app.guide.clear("p1"); a.app.store.setGuideSynced("p1", System.currentTimeMillis() - 3 * 3_600_000L)

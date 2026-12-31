@@ -66,6 +66,17 @@ class Store(context: Context) {
     fun toggleHidden(profile: String, kind: Kind, name: String) = toggle("hidden:$kind:$profile", name)
 
     /** Manual watched marks for movies and episodes. */
+    fun follows(profile: String) = set("follow:$profile")
+    fun toggleFollow(profile: String, saved: String) = toggle("follow:$profile", saved)
+    /** Which of the Events page's switches are off: "sports", "special", "movies". */
+    fun eventsOff() = set("events-off")
+    fun toggleEvents(group: String) = toggle("events-off", group)
+    var footballKey: String
+        get() = prefs.getString("football-key", "")!!
+        set(value) = prefs.edit().putString("football-key", value).apply()
+    var formula1: Boolean
+        get() = prefs.getBoolean("formula1", false)
+        set(value) = prefs.edit().putBoolean("formula1", value).apply()
     fun watched(profile: String) = set("watched:$profile")
     fun toggleWatched(profile: String, id: String) = toggle("watched:$profile", id)
     fun setWatched(profile: String, ids: Collection<String>, seen: Boolean) {

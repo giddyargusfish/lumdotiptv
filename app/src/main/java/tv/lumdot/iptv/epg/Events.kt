@@ -2,10 +2,13 @@ package tv.lumdot.iptv.epg
 
 /** The kinds of special event the "where to watch" screen lists, read from what the guide calls a programme. */
 enum class EventKind(val label: String) {
-    SPORTS("Sports"), AWARDS("Awards"), HOLIDAY("Holiday specials"), FASHION("Fashion shows"), GALA("Concerts & galas")
+    SPORTS("Sports"), AWARDS("Awards"), HOLIDAY("Holiday specials"), FASHION("Fashion shows"), GALA("Concerts & galas"), MOVIES("New movies")
 }
 
 object Events {
+    /** Added to a listing's tags by the guide reader when the guide marks it new or dates it this year or last. */
+    const val NEW_TAG = "lumdot:new"
+
     /** A whole word or phrase: not inside a longer word, in any alphabet. */
     private fun words(vararg parts: String) = Regex("(?<![\\p{L}\\p{N}])(?:${parts.joinToString("|")})(?![\\p{L}\\p{N}])")
 
@@ -76,6 +79,9 @@ object Events {
         if (holiday.containsMatchIn(t) && !film && !movieChannel.containsMatchIn(channel.lowercase())) out.add(EventKind.HOLIDAY)
         if (fashion.containsMatchIn(t)) out.add(EventKind.FASHION)
         if (gala.containsMatchIn(t) && !filmTag && !tagged(storyTags)) out.add(EventKind.GALA)
+        val year = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+        val isFilm = filmTag || movieChannel.containsMatchIn(channel.lowercase()) && minutes >= FILM_MINUTES
+        if (isFilm && (NEW_TAG in tags || "($year)" in t || "(${year - 1})" in t)) out.add(EventKind.MOVIES)
         return out
     }
 }
