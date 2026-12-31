@@ -190,7 +190,7 @@ class ScreensTest {
         a.onBackPressed(); settle(); shoot(a, "$prefix-36-following")
         val top = a.window.decorView.findViewWithTag<View>("switch:special").parent as android.view.ViewGroup
         val row = (0 until top.childCount).mapNotNull { top.getChildAt(it).tag }
-        org.junit.Assert.assertEquals(listOf("view-list", "view-calendar", "follow", "search-open", "switch:special", "switch:movies", "switch:sports"), row)
+        org.junit.Assert.assertEquals(listOf("switch:special", "switch:movies", "switch:sports", "view-list", "view-calendar", "follow", "search-open"), row)
         // Search takes the place of List, Calendar and Follow; the three cards stay.
         a.window.decorView.findViewWithTag<View>("search-open").performClick(); settle(); shoot(a, "$prefix-37-searchopen")
         for (gone in listOf("view-list", "view-calendar", "follow")) assert(a.window.decorView.findViewWithTag<View>(gone) == null) { "$gone still shown" }

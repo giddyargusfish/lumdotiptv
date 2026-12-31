@@ -433,11 +433,13 @@ class GuideSearchScreen(internal val a: MainActivity) {
             header.addView(box.size(0, weight = 1f, left = ui.px(20, 10)))
         } else {
             header.addView(ui.text("Events", 46, 24, serif = true).size(WRAP, right = ui.px(18, 8)))
-            // An open search takes the place of the view buttons.
+            switches.forEach { chip -> header.addView(chip.size(WRAP, ui.px(64, 40), left = ui.px(10, 6))) }
+            // The view buttons sit at the right edge; an open search takes their place.
             if (a.eventsSearch || a.guideQuery.isNotEmpty()) {
                 box.addView(icon(Icon.CLOSE, "Close search", "search-close") { a.closeEventsSearch() }.size(ui.px(56, 36), ui.px(52, 36)))
-                header.addView(box.size(0, weight = 1f, left = ui.px(10, 6)))
+                header.addView(box.size(0, weight = 1f, left = ui.px(28, 14)))
             } else {
+                header.addView(ui.flex())
                 for ((view, look) in listOf(EventsView.LIST to (Icon.LIST to "List"), EventsView.CALENDAR to (Icon.CALENDAR to "Calendar"))) {
                     val tagged = "view-" + look.second.lowercase()
                     header.square(icon(look.first, look.second, tagged, a.eventsView == view) { a.eventsView = view; a.eventRow = ""; a.render(tagged) })
@@ -445,7 +447,6 @@ class GuideSearchScreen(internal val a: MainActivity) {
                 header.square(icon(Icon.HEART, "Follow", "follow") { a.eventsView = EventsView.FOLLOW; a.render("content") })
                 header.square(icon(Icon.SEARCH, "Search", "search-open") { a.eventsSearch = true; a.render("query") })
             }
-            switches.forEachIndexed { i, chip -> header.addView(chip.size(WRAP, ui.px(64, 40), left = if (i == 0) ui.px(28, 14) else ui.px(10, 6))) }
         }
         screen.addView(header)
         // How many events, or what is being looked through.
