@@ -29,7 +29,7 @@ enum class Via(val heading: String) { GUIDE("In the guide"), SAME("Same channel,
 class Carrier(val channel: Item, val via: Via)
 
 /** One event and every channel of the user's that carries it. [start] is 0 when only a channel name tells of it. */
-class EventFound(val title: String, val start: Long, val end: Long, val channels: List<Carrier>, val kinds: Set<EventKind> = emptySet()) {
+class EventFound(val title: String, val start: Long, val end: Long, val channels: List<Carrier>, val kinds: Set<EventKind> = emptySet(), val favorite: Boolean = false) {
     val tag get() = "event:$start:$title"
 
     /** Channels counted once however many versions of each there are. */
@@ -50,6 +50,8 @@ class GuideSearchScreen(private val a: MainActivity) {
         private const val NEAR = 45 * 60_000L
         private const val PER_KIND = 800
         private const val PER_ROW = 20
+        /** How far ahead an event counts as starting soon. */
+        private const val SOON_MS = 60 * 60 * 1000L
 
         /** The second menu column: everything, then each category. */
         val CATEGORIES: List<String> = listOf(Filters.ALL) + EventKind.values().map { it.label }
@@ -109,13 +111,13 @@ class GuideSearchScreen(private val a: MainActivity) {
             }
             lineup.naming(first.title).forEach { carriers.getOrPut(it.id) { Carrier(it, Via.NAME) } }
             val kinds = group.flatMap { kindsOf(channels.getValue(it.channel), it.title, (it.end - it.start) / 60_000, it.category) }.toSet()
-            EventFound(first.title, first.start, first.end, carriers.values.sortedWith(order), kinds)
+            EventFound(first.title, first.start, first.end, carriers.values.sortedWith(order), kinds, carriers.keys.any { it in favorites })
         }
         // Events only a channel name tells of. No time is known for them.
         val told = events.flatMap { e -> e.channels.map { it.channel.id } }.toSet()
         val byName = lineup.named.filter { it.id !in told && (q.length < 2 || it.name.contains(q, ignoreCase = true)) }
             .groupBy { EventNames.key(it.name) }.values.map { same ->
-                EventFound(same.first().name, 0, 0, same.map { Carrier(it, Via.NAME) }.sortedWith(order), setOf(EventKind.SPORTS))
+                EventFound(same.first().name, 0, 0, same.map { Carrier(it, Via.NAME) }.sortedWith(order), setOf(EventKind.SPORTS), same.any { it.id in favorites })
             }
         return events + byName
     }
@@ -131,11 +133,12 @@ class GuideSearchScreen(private val a: MainActivity) {
         val now = System.currentTimeMillis()
         // Live: the one ending soonest first.
         val live = all.filter { it.start in 1..now }.sortedBy { it.end }
-        val coming = all.filter { it.start > now }
-        val out = mutableListOf(Row("Live now", live), Row("Coming up", coming))
+        val (soon, coming) = all.filter { it.start > now }.partition { it.start - now <= SOON_MS }
+        val out = mutableListOf(Row("Live now", live), Row("Starting soon", soon), Row("Coming up", coming))
         for (kind in EventKind.values()) out.add(Row(kind.label, all.filter { kind in it.kinds && it.start != 0L }))
         out.add(Row("Named in your channels", all.filter { it.start == 0L }))
-        return out.filter { it.events.isNotEmpty() }
+        // In every row, what a favourite channel carries comes first; the order by time holds otherwise.
+        return out.filter { it.events.isNotEmpty() }.map { row -> Row(row.title, row.events.sortedByDescending { it.favorite }) }
     }
 
     private fun day(time: Long) = if (a.format("yyyyMMdd", time) == a.format("yyyyMMdd", System.currentTimeMillis())) "Today" else a.format("EEE d", time)
@@ -266,7 +269,7 @@ class GuideSearchScreen(private val a: MainActivity) {
             val channels = a.app.visible(Kind.LIVE).associateBy { it.id }
             val profile = a.app.profile?.id.orEmpty()
             val favorites = a.app.store.favorites(profile, Kind.LIVE)
-            val key = "$profile|$q|${a.app.store.guideSynced(profile)}|${channels.size}|${channels.keys.hashCode()}|${System.currentTimeMillis() / 300_000}"
+            val key = "$profile|$q|${a.app.store.guideSynced(profile)}|${channels.size}|${channels.keys.hashCode()}|${favorites.hashCode()}|${System.currentTimeMillis() / 300_000}"
             val turn = ++latest
             if (key == cacheKey) { show(cache); return }
             status.text = "Looking through the guide…"
@@ -341,7 +344,10 @@ class GuideSearchScreen(private val a: MainActivity) {
         card.addView(ui.row(ui.text(category, 17, 9.5, Palette.MUTED).size(0, weight = 1f),
             ui.text(time, 17, 9.5, if (live) Palette.NOW else Palette.ACCENT, bold = true).size(WRAP, left = ui.px(10, 4))).size(MATCH))
         card.addView(ui.text(matchTitle(e.title), 24, 13.5, bold = true, lines = 3).size(MATCH, 0, 1f, top = ui.px(10, 5)))
-        card.addView(ui.text(channelCount(e), 18, 10.5, Palette.MUTED).size(top = ui.px(6, 3)))
+        val count = ui.text(channelCount(e), 18, 10.5, Palette.MUTED)
+        if (!e.favorite) card.addView(count.size(top = ui.px(6, 3)))
+        else card.addView(ui.row(count.size(0, weight = 1f),
+            ui.icon(Icon.HEART, 22, 13, Palette.ACCENT, filled = true).apply { tag = "favorite-mark"; contentDescription = "On a favourite channel" }).size(MATCH, top = ui.px(6, 3)))
         card.tag = e.tag
         ui.click(card) { open(e) }
         return card

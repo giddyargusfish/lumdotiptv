@@ -120,6 +120,18 @@ class ScreensTest {
         a.pick(Filters.ALL); a.guideQuery = "cup"; a.render(); shoot(a, "$prefix-11c-search")
         a.onBackPressed(); assert(a.guideQuery.isEmpty() && a.tab == Tab.EVENTS && !a.isFinishing)
         a.guideQuery = ""; a.go(Tab.LIVE); shoot(a, "$prefix-11d-live")
+        // An event about to begin gets its own row, and a favourite channel's event leads its row with a heart.
+        val soon = System.currentTimeMillis() + 30 * 60_000
+        a.app.guide.add("p1", "http://example.invalid/live/3.ts", 0, "t", tv.lumdot.iptv.data.Programme("c3", soon, soon + 3_600_000, "Grand Prix Sprint"))
+        a.app.store.toggleFavorite("p1", Kind.LIVE, "http://example.invalid/live/3.ts")
+        a.go(Tab.EVENTS); shoot(a, "$prefix-11e-soon")
+        fun View.texts(): List<String> = listOfNotNull((this as? android.widget.TextView)?.text?.toString()) +
+            (if (this is android.view.ViewGroup) (0 until childCount).flatMap { getChildAt(it).texts() } else emptyList())
+        assert(a.window.decorView.texts().any { it.startsWith("Starting soon") }) { "no Starting soon row" }
+        assert(a.window.decorView.findViewsByPrefix("favorite-mark").isNotEmpty())
+        val firstLive = a.window.decorView.findViewsByPrefix("event:").first().texts()
+        assert(firstLive.any { it.startsWith("Grand Prix Qualifying") }) { "favourite not first: $firstLive" }
+        a.app.store.toggleFavorite("p1", Kind.LIVE, "http://example.invalid/live/3.ts"); a.go(Tab.LIVE); settle()
         a.app.store.setPin("1234"); a.app.store.toggleLock("p1", Kind.LIVE, "http://example.invalid/live/1.ts")
         a.go(Tab.LIVE); shoot(a, "$prefix-12-hidden")
         assert(a.app.visible(Kind.LIVE).none { it.name == "Civic One" })
