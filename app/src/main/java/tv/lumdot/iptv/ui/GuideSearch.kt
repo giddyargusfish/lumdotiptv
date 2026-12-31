@@ -188,7 +188,7 @@ class GuideSearchScreen(internal val a: MainActivity) {
     /** Events in the chosen category that have not ended. */
     private fun current(all: List<EventFound>): List<EventFound> {
         val now = System.currentTimeMillis()
-        val chosen = if (searching) Filters.ALL else a.filter
+        val chosen = Filters.ALL
         return all.filter { (it.start == 0L || it.end > now) && (chosen == Filters.ALL || it.kinds.any { k -> k.label == chosen }) }
     }
 
@@ -415,29 +415,41 @@ class GuideSearchScreen(internal val a: MainActivity) {
         }
         input.background = null
         box.addView(input.size(0, weight = 1f))
+        // Which kinds of event to show: lit when on, like the view buttons.
+        val switches = mutableListOf<View>()
+        if (!searching) for ((group, label) in listOf("special" to "Shows", "movies" to "Movies", "sports" to "Sports")) {
+            val on = group !in a.app.store.eventsOff()
+            switches.add(ui.button(label, primary = on) { a.app.store.toggleEvents(group); a.render("switch:$group") }
+                .apply { tag = "switch:$group"; isSelected = on })
+        }
+        fun icon(icon: Icon, label: String, tagged: String, primary: Boolean = false, action: () -> Unit) =
+            ui.button("", icon, primary = primary, action = action).apply { tag = tagged; contentDescription = label }
+        fun LinearLayout.square(view: View, left: Int = ui.px(10, 6)) = addView(view.size(ui.px(64, 44), ui.px(64, 40), left = left))
+        val header = ui.row()
         if (searching) {
             box.addView(ui.button("", Icon.CLOSE) { a.onBackPressed() }.size(ui.px(56, 36), ui.px(52, 36)))
             val back = ui.button("", Icon.BACK) { a.onBackPressed() }.apply { tag = "back" }
-            screen.addView(ui.row(back.size(ui.px(60, 40), ui.px(60, 40)), box.size(0, weight = 1f, left = ui.px(20, 10))))
+            header.addView(back.size(ui.px(60, 40), ui.px(60, 40)))
+            header.addView(box.size(0, weight = 1f, left = ui.px(20, 10)))
         } else {
-            fun mode(label: String, view: EventsView, tagged: String) = ui.button(label, primary = a.eventsView == view) {
-                a.eventsView = view; a.eventRow = ""; a.render(tagged)
-            }.apply { tag = tagged }
-            val follow = ui.button("Follow", Icon.HEART) { a.eventsView = EventsView.FOLLOW; a.render("content") }.apply { tag = "follow" }
-            screen.addView(ui.row(ui.text("Events", 46, 24, serif = true),
-                mode("List", EventsView.LIST, "view-list").size(WRAP, ui.px(64, 40), left = ui.px(28, 14)),
-                mode("Calendar", EventsView.CALENDAR, "view-calendar").size(WRAP, ui.px(64, 40), left = ui.px(10, 6)),
-                follow.size(WRAP, ui.px(64, 40), left = ui.px(10, 6)),
-                box.size(0, weight = 1f, left = ui.px(20, 10))))
+            header.addView(ui.text("Events", 46, 24, serif = true).size(WRAP, right = ui.px(18, 8)))
+            // An open search takes the place of the view buttons.
+            if (a.eventsSearch || a.guideQuery.isNotEmpty()) {
+                box.addView(icon(Icon.CLOSE, "Close search", "search-close") { a.closeEventsSearch() }.size(ui.px(56, 36), ui.px(52, 36)))
+                header.addView(box.size(0, weight = 1f, left = ui.px(10, 6)))
+            } else {
+                for ((view, look) in listOf(EventsView.LIST to (Icon.LIST to "List"), EventsView.CALENDAR to (Icon.CALENDAR to "Calendar"))) {
+                    val tagged = "view-" + look.second.lowercase()
+                    header.square(icon(look.first, look.second, tagged, a.eventsView == view) { a.eventsView = view; a.eventRow = ""; a.render(tagged) })
+                }
+                header.square(icon(Icon.HEART, "Follow", "follow") { a.eventsView = EventsView.FOLLOW; a.render("content") })
+                header.square(icon(Icon.SEARCH, "Search", "search-open") { a.eventsSearch = true; a.render("query") })
+            }
+            switches.forEachIndexed { i, chip -> header.addView(chip.size(WRAP, ui.px(64, 40), left = if (i == 0) ui.px(28, 14) else ui.px(10, 6))) }
         }
-        val switches = ui.row()
-        if (!searching) for ((group, label) in listOf("sports" to "Sports", "special" to "Special events", "movies" to "New movies")) {
-            val on = group !in a.app.store.eventsOff()
-            switches.addView(ui.button(label, if (on) Icon.CHECK else null) { a.app.store.toggleEvents(group); a.render("switch:$group") }
-                .apply { tag = "switch:$group"; alpha = if (on) 1f else 0.55f }.size(WRAP, ui.px(52, 34), right = ui.px(10, 6)))
-        }
-        switches.addView(status.size(0, weight = 1f, left = ui.px(14, 8)))
-        screen.addView(switches.size(MATCH, top = ui.px(14, 8), bottom = ui.px(10, 6)))
+        screen.addView(header)
+        // How many events, or what is being looked through.
+        screen.addView(status.size(MATCH, top = ui.px(8, 4), bottom = ui.px(10, 6)))
         screen.addView(note.size(MATCH, top = ui.px(40, 16)))
         screen.addView(ui.row(ui.flex(), sync.size(WRAP, ui.px(64, 42)), ui.flex()).size(MATCH, top = ui.px(20, 10)))
         list.tag = "content"

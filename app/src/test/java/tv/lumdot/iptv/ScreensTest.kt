@@ -152,7 +152,7 @@ class ScreensTest {
         assert(a.eventOpen!!.channels.map { it.channel.name }.containsAll(listOf("Fieldside Sports [FHD]", "UK| FIELDSIDE SPORTS 4K", "VIP| UK: Fieldside Sports HD")))
         a.onBackPressed(); assert(a.eventOpen == null && a.tab == Tab.EVENTS)
         settle(); if (prefix == "tv") assert(a.window.decorView.findFocus()?.tag == opened) { "card focus: ${a.window.decorView.findFocus()?.tag}" }
-        a.pick("Holiday specials"); shoot(a, "$prefix-11b-holiday")
+        assert(a.window.decorView.findViewWithTag<View>("category-list") == null) { "side list still on Events" }
         a.pick(Filters.ALL); a.guideQuery = "cup"; a.render(); shoot(a, "$prefix-11c-search")
         a.onBackPressed(); assert(a.guideQuery.isEmpty() && a.tab == Tab.EVENTS && !a.isFinishing)
         a.guideQuery = ""; a.go(Tab.LIVE); shoot(a, "$prefix-11d-live")
@@ -188,6 +188,15 @@ class ScreensTest {
         a.window.decorView.findViewWithTag<View>("follow:LEAGUE|Premier League").performClick(); settle()
         a.window.decorView.findViewWithTag<View>("follow:LEAGUE|Formula 1").performClick(); settle(); shoot(a, "$prefix-35-follow")
         a.onBackPressed(); settle(); shoot(a, "$prefix-36-following")
+        val top = a.window.decorView.findViewWithTag<View>("switch:special").parent as android.view.ViewGroup
+        val row = (0 until top.childCount).mapNotNull { top.getChildAt(it).tag }
+        org.junit.Assert.assertEquals(listOf("view-list", "view-calendar", "follow", "search-open", "switch:special", "switch:movies", "switch:sports"), row)
+        // Search takes the place of List, Calendar and Follow; the three cards stay.
+        a.window.decorView.findViewWithTag<View>("search-open").performClick(); settle(); shoot(a, "$prefix-37-searchopen")
+        for (gone in listOf("view-list", "view-calendar", "follow")) assert(a.window.decorView.findViewWithTag<View>(gone) == null) { "$gone still shown" }
+        assert(a.window.decorView.findViewWithTag<View>("switch:movies") != null)
+        a.onBackPressed(); settle()
+        assert(a.window.decorView.findViewWithTag<View>("view-list") != null)
         assert(a.window.decorView.texts().any { it.startsWith("Following: Premier League") }) { "no followed row: " + a.window.decorView.texts() }
         a.window.decorView.findViewWithTag<View>("view-calendar").performClick(); settle(); shoot(a, "$prefix-34-calendar")
         assert(a.window.decorView.findViewsByPrefix("event:").isNotEmpty()) { "nothing on today" }

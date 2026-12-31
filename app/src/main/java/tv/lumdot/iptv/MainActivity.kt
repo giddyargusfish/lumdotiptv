@@ -51,6 +51,8 @@ class MainActivity : Activity() {
     var settingsSection = 0
     var draft: Draft? = null
     var guideQuery = ""
+    /** The search box on Events is open. */
+    var eventsSearch = false
     /** Set while the guide was opened from an event, so Back returns there. */
     var fromEvents = false
     private var eventsBack: Page = Page.Guide
@@ -130,7 +132,7 @@ class MainActivity : Activity() {
         takeReminder(intent)
         app.onChange = {
             openReminded()
-            val typing = page is Page.ProfileForm || page is Page.GuideSearch || (page is Page.Home && (tab == Tab.SETTINGS || tab == Tab.EVENTS && guideQuery.isNotEmpty()))
+            val typing = page is Page.ProfileForm || page is Page.GuideSearch || (page is Page.Home && (tab == Tab.SETTINGS || tab == Tab.EVENTS && (eventsSearch || guideQuery.isNotEmpty())))
             if (!typing) render()
         }
         val p = app.store.active()
@@ -199,7 +201,7 @@ class MainActivity : Activity() {
     }
 
     fun go(newTab: Tab) {
-        if (newTab == Tab.EVENTS) { guideQuery = ""; eventRow = ""; if (eventsView == EventsView.FOLLOW) eventsView = EventsView.LIST }
+        if (newTab == Tab.EVENTS) { guideQuery = ""; eventsSearch = false; eventRow = ""; if (eventsView == EventsView.FOLLOW) eventsView = EventsView.LIST }
         eventOpen = null
         fromEvents = false
         tab = newTab
@@ -278,13 +280,19 @@ class MainActivity : Activity() {
             page is Page.Guide && fromEvents -> { fromEvents = false; tab = Tab.EVENTS; page = Page.Home; render("content") }
             page is Page.Home && tab == Tab.EVENTS && eventOpen != null -> { eventOpen = null; render("content") }
             page is Page.Home && tab == Tab.EVENTS && eventsView == EventsView.FOLLOW -> { eventsView = EventsView.LIST; render("follow") }
-            page is Page.Home && tab == Tab.EVENTS && guideQuery.isNotEmpty() -> { guideQuery = ""; render("query") }
+            page is Page.Home && tab == Tab.EVENTS && (eventsSearch || guideQuery.isNotEmpty()) -> closeEventsSearch()
             page is Page.GuideSearch && eventOpen != null -> { eventOpen = null; render("back") }
             page is Page.GuideSearch -> { page = eventsBack; render(if (eventsBack is Page.Home) "events" else "search") }
             page is Page.HiddenCategories -> { page = Page.Home; render("set:Hidden categories") }
             page !is Page.Home -> { page = Page.Home; render() }
             else -> @Suppress("DEPRECATION") super.onBackPressed()
         }
+    }
+
+    fun closeEventsSearch() {
+        guideQuery = ""
+        eventsSearch = false
+        render("search-open")
     }
 
     fun message(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
