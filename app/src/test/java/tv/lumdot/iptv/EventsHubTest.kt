@@ -99,6 +99,33 @@ class EventsHubTest {
         assertFalse(tv.lumdot.iptv.record.Reminders.mayShow(context, r, false))
     }
 
+    @Test fun sharedLastWordsDoNotStandForATeam() {
+        assertFalse(Follow(Follow.Kind.TEAM, "Real Madrid").names("Atletico Madrid vs Getafe"))
+        assertTrue(Follow(Follow.Kind.TEAM, "Real Madrid").names("Real Madrid v Getafe"))
+        assertFalse(Follow(Follow.Kind.TEAM, "AC Milan").names("Inter Milan vs Roma"))
+        assertTrue(Follow(Follow.Kind.TEAM, "AC Milan").names("Milan vs Roma"))
+        assertFalse(Follow(Follow.Kind.TEAM, "Arsenal").names("Arsenal Women vs Chelsea"))
+    }
+
+    @Test fun onlyADueReminderCanBeOpenedOnceAndTheKeyStaysOutOfBackups() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = tv.lumdot.iptv.data.Store(context)
+        store.saveProfile(tv.lumdot.iptv.data.Profile("p1", tv.lumdot.iptv.data.SourceType.M3U_FILE, "Home", "/x.m3u"))
+        val reminders = tv.lumdot.iptv.record.Reminders
+        val r = tv.lumdot.iptv.record.Reminder("p1|1|Final", "p1", "c", "One", "Sports", "Final", System.currentTimeMillis() + 3_600_000)
+        reminders.add(context, r)
+        assertNull(reminders.take(context, r.id))
+        reminders.due(context, r.id)
+        assertEquals(r, reminders.take(context, r.id))
+        assertNull(reminders.take(context, r.id))
+
+        store.footballKey = "secret-key"
+        val backup = store.export()
+        assertFalse("secret-key" in backup)
+        store.restore(backup)
+        assertEquals("secret-key", store.footballKey)
+    }
+
     @Test fun newMoviesNeedToBeFilmsAndNew() {
         val tags = "Movie|${Events.NEW_TAG}"
         assertTrue(EventKind.MOVIES in Events.kinds("The Long Road", "Cinema One", 110, tags))

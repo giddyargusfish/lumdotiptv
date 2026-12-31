@@ -31,12 +31,13 @@ object Reminders {
 
     fun id(profile: String, title: String, start: Long) = "$profile|$start|$title"
 
-    fun get(context: Context, id: String): Reminder? = prefs(context).getString(id, null)?.let { text ->
+    fun get(context: Context, id: String): Reminder? = prefs(context).getString(id, null)?.let { read(id, it) }
+
+    private fun read(id: String, text: String): Reminder? =
         runCatching {
             val o = JSONObject(text)
             Reminder(id, o.getString("profile"), o.getString("channel"), o.getString("name"), o.optString("group"), o.getString("title"), o.getLong("start"))
         }.getOrNull()
-    }
 
     fun add(context: Context, r: Reminder) {
         prefs(context).edit().putString(r.id, JSONObject().put("profile", r.profile).put("channel", r.channel).put("name", r.channelName)
@@ -85,13 +86,31 @@ object Reminders {
         return r.channel !in store.locked(r.profile, Kind.LIVE) && r.group !in store.lockedCategories(r.profile, Kind.LIVE)
     }
 
+    private fun fired(context: Context) = context.getSharedPreferences("reminders-fired", Context.MODE_PRIVATE)
+
+    /**
+     * The reminder behind a tapped notification, once. The activity is open to other apps, so what an intent
+     * says is not trusted: only the id of a reminder that came due here leads anywhere.
+     */
+    fun take(context: Context, id: String): Reminder? {
+        val text = fired(context).getString(id, null) ?: return null
+        fired(context).edit().remove(id).apply()
+        return read(id, text)
+    }
+
     fun due(context: Context, id: String) {
-        val r = get(context, id) ?: return
+        val text = prefs(context).getString(id, null) ?: return
+        val r = read(id, text) ?: return
         prefs(context).edit().remove(id).apply()
         val screen = MainActivity.shown
         if (!mayShow(context, r, screen?.app?.unlocked == true)) return
         // With the app on screen, ask there. This is also what a TV can show.
         if (screen != null) { screen.reminderDue(r); return }
+        // Keep the last few, for the tap on their notification.
+        val kept = fired(context)
+        val edit = kept.edit()
+        if (kept.all.size >= 20) edit.clear()
+        edit.putString(id, text).apply()
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(NotificationChannel(CHANNEL, "Event reminders", NotificationManager.IMPORTANCE_HIGH))
         @Suppress("DEPRECATION")
@@ -99,7 +118,6 @@ object Reminders {
             else Notification.Builder(context).setPriority(Notification.PRIORITY_HIGH).setDefaults(Notification.DEFAULT_ALL)
         val open = Intent(context, MainActivity::class.java).setData(Uri.parse("reminder:" + Uri.encode(id)))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            .putExtra("profile", r.profile).putExtra("channel", r.channel)
         val notification = builder.setSmallIcon(R.drawable.ic_notify).setContentTitle(r.title).setContentText(words(context, r))
             .setContentIntent(PendingIntent.getActivity(context, id.hashCode(), open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
             .setVisibility(Notification.VISIBILITY_PRIVATE).setAutoCancel(true).build()

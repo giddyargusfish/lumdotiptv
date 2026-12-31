@@ -165,10 +165,9 @@ class MainActivity : Activity() {
     private var reminded: Pair<String, String>? = null
 
     private fun takeReminder(intent: Intent?) {
-        val profile = intent?.getStringExtra("profile") ?: return
-        val channel = intent.getStringExtra("channel") ?: return
-        intent.removeExtra("profile")
-        reminded = profile to channel
+        val data = intent?.data?.takeIf { it.scheme == "reminder" } ?: return
+        val r = tv.lumdot.iptv.record.Reminders.take(this, android.net.Uri.decode(data.encodedSchemeSpecificPart)) ?: return
+        reminded = r.profile to r.channel
     }
 
     private fun openReminded() {

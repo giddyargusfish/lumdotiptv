@@ -182,7 +182,7 @@ class GuideSearchScreen(internal val a: MainActivity) {
     /** Live and coming events the switches let through. */
     private fun switched(all: List<EventFound>): List<EventFound> {
         val off = a.app.store.eventsOff()
-        return if (off.isEmpty()) all else all.filter { e -> e.kinds.any { switchOf(it) !in off } }
+        return if (off.isEmpty()) all else all.filter { e -> e.kinds.isEmpty() || e.kinds.any { switchOf(it) !in off } }
     }
 
     /** Events in the chosen category that have not ended. */

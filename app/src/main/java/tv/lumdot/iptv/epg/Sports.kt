@@ -14,7 +14,9 @@ data class Follow(val kind: Kind, val name: String) {
     /** Whether a programme or channel title names what is followed. */
     fun names(title: String): Boolean {
         val said = FixtureMatch.plain(title)
-        return ways().any { " $it " in said }
+        // Following a side is not following its women's or youth team.
+        if (kind == Kind.TEAM && !FixtureMatch.sameGrade(FixtureMatch.plain(name), said)) return false
+        return FixtureMatch.says(said, ways())
     }
 
     private fun ways(): Collection<String> = when (kind) {

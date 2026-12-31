@@ -11,7 +11,8 @@ object FixtureMatch {
     /** Club-form words that listings add or drop freely. */
     private val filler = setOf("fc", "cf", "afc", "sc", "ac", "as", "cd", "ud", "club", "de", "the", "ssc", "vfl", "vfb", "tsg", "rc")
     /** Words too common to stand for a team on their own. */
-    private val weak = setOf("united", "city", "town", "real", "sporting", "athletic", "atletico", "inter", "rovers", "county", "state", "new", "saint", "st", "rangers", "wanderers", "wednesday")
+    private val weak = setOf("united", "city", "town", "real", "sporting", "athletic", "atletico", "inter", "rovers", "county", "state", "new", "saint", "st", "rangers", "wanderers", "wednesday",
+        "madrid", "milan", "milano", "munich", "munchen", "albion", "hove", "germain")
 
     private val aliases = mapOf(
         "manchester united" to listOf("man utd", "man united", "manchester utd"), "manchester city" to listOf("man city"),
@@ -42,9 +43,16 @@ object FixtureMatch {
     /** A women's, youth or reserve side is a different match from the senior men's one. */
     private val grades = listOf(Regex(" (women|womens|ladies|femenino|feminine|wsl|w) "), Regex(" u ?(1[5-9]|2[0-3]) "), Regex(" (reserves|youth) "))
 
-    private fun sameGrade(fixture: Fixture, said: String): Boolean {
-        val of = plain("${fixture.competition} ${fixture.home.orEmpty()} ${fixture.away.orEmpty()}")
-        return grades.all { it.containsMatchIn(of) == it.containsMatchIn(said) }
+    private fun sameGrade(fixture: Fixture, said: String) =
+        sameGrade(plain("${fixture.competition} ${fixture.home.orEmpty()} ${fixture.away.orEmpty()}"), said)
+
+    /** Both in [plain] form. */
+    fun sameGrade(of: String, said: String): Boolean = grades.all { it.containsMatchIn(of) == it.containsMatchIn(said) }
+
+    /** Whether [said] names a team by one of [names]. "Inter Milan" is not AC Milan. */
+    fun says(said: String, names: Collection<String>): Boolean = names.any {
+        val heard = if (it == "milan") said.replace(" inter milan ", " ") else said
+        " $it " in heard
     }
 
     /**
@@ -69,7 +77,7 @@ object FixtureMatch {
         val home = fixture.home
         val away = fixture.away
         if (home != null && away != null) {
-            fun says(team: String, short: String) = (names(team) + names(short.ifEmpty { team })).any { " $it " in said }
+            fun says(team: String, short: String) = says(said, names(team) + names(short.ifEmpty { team }))
             return says(home, fixture.homeShort) && says(away, fixture.awayShort)
         }
         // A race weekend: the Grand Prix by name, and the same session of it.
