@@ -1,11 +1,12 @@
 package tv.lumdot.iptv.data
 
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 
-/** A newer build of this app, as published with its latest release. */
+/** A newer build of this app, as published with one of its releases. */
 data class Release(val version: String, val url: String, val size: Long, val sha256: String)
 
 /** Where the Update card in Settings stands. */
@@ -19,8 +20,24 @@ sealed class UpdateState {
     class Failed(val message: String, val release: Release? = null) : UpdateState()
 }
 
+/** Which releases the Update card offers. */
+enum class UpdateChannel(val label: String) {
+    /** Every normal release. */
+    STABLE("Stable"),
+    /** Test builds as well. */
+    PRERELEASE("Pre-release"),
+    /** Only whole versions: 1.0.0, 2.0.0 and so on. */
+    MAJOR("Major only");
+
+    fun takes(version: String, prerelease: Boolean): Boolean = when (this) {
+        STABLE -> !prerelease
+        PRERELEASE -> true
+        MAJOR -> !prerelease && Regex("[1-9]\\d*\\.0\\.0").matches(version)
+    }
+}
+
 object Updates {
-    const val LATEST = "https://api.github.com/repos/giddyargusfish/lumdotiptv/releases/latest"
+    const val RELEASES = "https://api.github.com/repos/giddyargusfish/lumdotiptv/releases?per_page=100"
 
     /** Outlives the screen, which Android may rebuild while the installer is up. */
     var state: UpdateState = UpdateState.Idle
@@ -33,11 +50,25 @@ object Updates {
     }
 
     /** Where [check] looks; tests point it at their own server. */
-    var source = LATEST
+    var source = RELEASES
 
-    /** The latest release if it is newer than [installed], else null. */
-    fun check(installed: String, abis: List<String>): Release? =
-        parse(Http.text(source, mapOf("Accept" to "application/vnd.github+json")), installed, abis)
+    /** The channel's newest release if it is newer than [installed], else null. */
+    fun check(installed: String, abis: List<String>, channel: UpdateChannel): Release? =
+        newest(Http.text(source, mapOf("Accept" to "application/vnd.github+json")), channel)?.let { parse(it, installed, abis) }
+
+    /** The highest version the channel takes, from GitHub's list of releases. */
+    fun newest(json: String, channel: UpdateChannel): String? {
+        val list = JSONArray(json)
+        var best: JSONObject? = null
+        var bestVersion = ""
+        for (i in 0 until list.length()) {
+            val release = list.getJSONObject(i)
+            val version = release.getString("tag_name").removePrefix("v")
+            if (release.optBoolean("draft") || !channel.takes(version, release.optBoolean("prerelease"))) continue
+            if (best == null || newer(version, bestVersion)) { best = release; bestVersion = version }
+        }
+        return best?.toString()
+    }
 
     fun parse(json: String, installed: String, abis: List<String>): Release? {
         val release = JSONObject(json)
@@ -47,7 +78,7 @@ object Updates {
         val apks = (0 until assets.length()).map { assets.getJSONObject(it) }.filter { it.getString("name").endsWith(".apk") }
         // The build made for this device first, then the one made for every device.
         val asset = (abis + "universal").firstNotNullOfOrNull { abi -> apks.firstOrNull { it.getString("name").endsWith("-$abi.apk") } }
-            ?: apks.firstOrNull() ?: throw IOException("The latest release has no app file")
+            ?: apks.firstOrNull() ?: throw IOException("That release has no app file")
         val url = asset.getString("browser_download_url")
         if (source.startsWith("https://") && !url.startsWith("https://")) throw IOException("The download link isn't secure")
         val digest = asset.optString("digest").takeIf { it.startsWith("sha256:") }?.removePrefix("sha256:").orEmpty()

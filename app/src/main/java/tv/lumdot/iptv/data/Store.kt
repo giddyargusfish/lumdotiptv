@@ -66,6 +66,20 @@ class Store(context: Context) {
     fun toggleHidden(profile: String, kind: Kind, name: String) = toggle("hidden:$kind:$profile", name)
 
     /** Manual watched marks for movies and episodes. */
+    fun follows(profile: String) = set("follow:$profile")
+    fun toggleFollow(profile: String, saved: String) = toggle("follow:$profile", saved)
+    /** Which of the Events page's switches are off: "sports", "special", "movies". */
+    fun eventsOff() = set("events-off")
+    fun toggleEvents(group: String) = toggle("events-off", group)
+    var updateChannel: UpdateChannel
+        get() = UpdateChannel.entries.firstOrNull { it.name == prefs.getString("update-channel", null) } ?: UpdateChannel.STABLE
+        set(value) = prefs.edit().putString("update-channel", value.name).apply()
+    var footballKey: String
+        get() = prefs.getString("football-key", "")!!
+        set(value) = prefs.edit().putString("football-key", value).apply()
+    var formula1: Boolean
+        get() = prefs.getBoolean("formula1", false)
+        set(value) = prefs.edit().putBoolean("formula1", value).apply()
     fun watched(profile: String) = set("watched:$profile")
     fun toggleWatched(profile: String, id: String) = toggle("watched:$profile", id)
     fun setWatched(profile: String, ids: Collection<String>, seen: Boolean) {
@@ -131,6 +145,8 @@ class Store(context: Context) {
     fun export(): String {
         val values = JSONObject()
         for ((key, value) in prefs.all) {
+            // Backups get passed around; the user's own match-list key stays on this device.
+            if (key == "football-key") continue
             val type = when (value) { is Boolean -> "b"; is Int -> "i"; is Long -> "l"; is String -> "s"; is Set<*> -> "set"; else -> continue }
             values.put(key, JSONObject().put("t", type).put("v", if (value is Set<*>) JSONArray(value.toList()) else value))
         }
@@ -142,8 +158,12 @@ class Store(context: Context) {
         val root = JSONObject(text)
         require(root.optString("app") == "LumdotIPTV" && root.optInt("format") == 1) { "This file is not a LumdotIPTV backup" }
         val values = root.getJSONObject("values")
+        val key0 = footballKey
         val edit = prefs.edit().clear()
+        // Backups carry no match-list key, so the one on this device stays.
+        if (key0.isNotEmpty()) edit.putString("football-key", key0)
         for (key in values.keys()) {
+            if (key == "football-key") continue
             val v = values.getJSONObject(key)
             when (v.getString("t")) {
                 "b" -> edit.putBoolean(key, v.getBoolean("v"))

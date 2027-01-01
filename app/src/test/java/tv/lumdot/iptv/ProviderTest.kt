@@ -190,7 +190,7 @@ class ProviderTest {
         val kept = Jobs(context)
         kept.save(job("10", "cmd x"))
         assertEquals("cmd x", kept.all().first().link)
-        assertEquals("LumdotIPTV/0.4.0", Http.USER_AGENT)
+        assertEquals("LumdotIPTV/0.5.0", Http.USER_AGENT)
     }
 
     @Test fun refusedBookedLinkIsReplacedOnce() {
@@ -288,7 +288,20 @@ class ProviderTest {
         assertThrows(java.io.IOException::class.java) { Updates.download(release.copy(sha256 = "0".repeat(64)), folder) }
         assertThrows(java.io.IOException::class.java) { Updates.download(release.copy(size = 10), folder) }
         assertEquals(0, folder.listFiles()!!.size)
-        Updates.source = Updates.LATEST
+        Updates.source = Updates.RELEASES
+    }
+
+    @Test fun updateChannelPicksTheHighestVersionItTakes() {
+        fun one(tag: String, pre: Boolean = false, draft: Boolean = false) = """{"tag_name":"$tag","prerelease":$pre,"draft":$draft}"""
+        val list = listOf(one("v0.4.0"), one("v2.1.0", draft = true), one("v1.0.0"), one("v1.2.0"), one("v1.3.0", pre = true), one("v0.9.0"))
+            .joinToString(",", "[", "]")
+        fun tag(channel: UpdateChannel, json: String = list) = Updates.newest(json, channel)?.let { org.json.JSONObject(it).getString("tag_name") }
+        assertEquals("v1.2.0", tag(UpdateChannel.STABLE))
+        assertEquals("v1.3.0", tag(UpdateChannel.PRERELEASE))
+        assertEquals("v1.0.0", tag(UpdateChannel.MAJOR))
+        assertNull(tag(UpdateChannel.MAJOR, "[${one("v0.4.0")}]"))
+        assertNull(tag(UpdateChannel.STABLE, "[]"))
+        assertEquals(UpdateChannel.STABLE, Store(context).updateChannel)
     }
 
     @Test fun installGoesThroughTheSystemInstallerAndFailsWithDirections() {

@@ -33,6 +33,8 @@ sealed class Page {
     data class Detail(val item: Item) : Page()
 }
 
+enum class EventsView { LIST, CALENDAR, FOLLOW }
+
 class MainActivity : Activity() {
     lateinit var app: App
     lateinit var ui: Ui
@@ -49,12 +51,19 @@ class MainActivity : Activity() {
     var settingsSection = 0
     var draft: Draft? = null
     var guideQuery = ""
+    /** The search box on Events is open. */
+    var eventsSearch = false
     /** Set while the guide was opened from an event, so Back returns there. */
     var fromEvents = false
     private var eventsBack: Page = Page.Guide
     /** The event whose channels are showing, and the list row to return to. */
     var eventOpen: tv.lumdot.iptv.ui.EventFound? = null
     var eventRow = ""
+    /** The Events page's view: list, calendar or the follow page. */
+    var eventsView = EventsView.LIST
+    /** Months from this one, and the day picked in the calendar (0 is today). */
+    var eventsMonth = 0
+    var eventsDay = 0L
 
     /** Searches events from the guide; Back returns to where it was opened from. */
     fun openEvents() {
@@ -110,6 +119,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        if (shown === this) shown = null
         handler.removeCallbacks(idleCheck)
         handler.removeCallbacks(recordCheck)
         super.onPause()
@@ -119,8 +129,10 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         ui = Ui(this)
         app = App(this)
+        takeReminder(intent)
         app.onChange = {
-            val typing = page is Page.ProfileForm || page is Page.GuideSearch || (page is Page.Home && (tab == Tab.SETTINGS || tab == Tab.EVENTS && guideQuery.isNotEmpty()))
+            openReminded()
+            val typing = page is Page.ProfileForm || page is Page.GuideSearch || (page is Page.Home && (tab == Tab.SETTINGS || tab == Tab.EVENTS && (eventsSearch || guideQuery.isNotEmpty())))
             if (!typing) render()
         }
         val p = app.store.active()
@@ -135,10 +147,51 @@ class MainActivity : Activity() {
         if (app.relockIfIdle()) closeRelockedContent()
         handler.postDelayed(idleCheck, 30_000)
         tv.lumdot.iptv.record.Scheduler.restore(this)
+        // Some devices drop alarms when the app is force-stopped.
+        tv.lumdot.iptv.record.Reminders.restore(this)
         app.refreshNowNext()
         render()
         resumeUpdate()
         handler.post(recordCheck)
+        shown = this
+        openReminded()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        takeReminder(intent)
+        openReminded()
+    }
+
+    /** The channel a tapped reminder asked for, kept until its list has loaded. */
+    private var reminded: Pair<String, String>? = null
+
+    private fun takeReminder(intent: Intent?) {
+        val data = intent?.data?.takeIf { it.scheme == "reminder" } ?: return
+        val r = tv.lumdot.iptv.record.Reminders.take(this, android.net.Uri.decode(data.encodedSchemeSpecificPart)) ?: return
+        reminded = r.profile to r.channel
+    }
+
+    private fun openReminded() {
+        val (profile, channel) = reminded ?: return
+        if (app.profile?.id != profile) {
+            val wanted = app.store.profiles().firstOrNull { it.id == profile }
+            if (wanted == null) reminded = null else { app.store.activeId = wanted.id; app.open(wanted) }
+            return
+        }
+        if (app.catalog == null) return
+        reminded = null
+        // Locked and hidden channels are not in this list.
+        app.visible(Kind.LIVE).firstOrNull { it.id == channel }?.let { watch(it) } ?: message("That channel isn't available")
+    }
+
+    /** A reminder came due while the app is on screen. */
+    fun reminderDue(r: tv.lumdot.iptv.record.Reminder) {
+        if (isFinishing) return
+        confirm(r.title, tv.lumdot.iptv.record.Reminders.words(this, r), "Watch") {
+            reminded = r.profile to r.channel
+            openReminded()
+        }
     }
 
     private fun closeRelockedContent() {
@@ -148,7 +201,7 @@ class MainActivity : Activity() {
     }
 
     fun go(newTab: Tab) {
-        if (newTab == Tab.EVENTS) { guideQuery = ""; eventRow = "" }
+        if (newTab == Tab.EVENTS) { guideQuery = ""; eventsSearch = false; eventRow = ""; if (eventsView == EventsView.FOLLOW) eventsView = EventsView.LIST }
         eventOpen = null
         fromEvents = false
         tab = newTab
@@ -167,6 +220,7 @@ class MainActivity : Activity() {
 
     fun pick(filter: String) {
         filters[tab] = filter
+        if (tab == Tab.EVENTS && eventsView == EventsView.FOLLOW) eventsView = EventsView.LIST
         if (page is Page.Detail) page = Page.Home
         panel = null
         render("filter:$filter")
@@ -183,7 +237,7 @@ class MainActivity : Activity() {
     fun render(focus: String? = null) {
         val wanted = focus ?: currentFocus?.tag as? String
         // Lists keep their place when the same screen is rebuilt.
-        val key = "$tab|$filter|$sort|$query|$page|$settingsSection"
+        val key = "$tab|$filter|$sort|$query|$page|$settingsSection|$eventsView"
         val saved = if (key == shownKey) shownRoot?.let { root -> scrollers(root).map { it.saved() } } else null
         val root = Shell(this).build()
         setContentView(root)
@@ -225,13 +279,20 @@ class MainActivity : Activity() {
             page is Page.ProfileForm -> { draft = null; page = Page.Profiles; render() }
             page is Page.Guide && fromEvents -> { fromEvents = false; tab = Tab.EVENTS; page = Page.Home; render("content") }
             page is Page.Home && tab == Tab.EVENTS && eventOpen != null -> { eventOpen = null; render("content") }
-            page is Page.Home && tab == Tab.EVENTS && guideQuery.isNotEmpty() -> { guideQuery = ""; render("query") }
+            page is Page.Home && tab == Tab.EVENTS && eventsView == EventsView.FOLLOW -> { eventsView = EventsView.LIST; render("follow") }
+            page is Page.Home && tab == Tab.EVENTS && (eventsSearch || guideQuery.isNotEmpty()) -> closeEventsSearch()
             page is Page.GuideSearch && eventOpen != null -> { eventOpen = null; render("back") }
             page is Page.GuideSearch -> { page = eventsBack; render(if (eventsBack is Page.Home) "events" else "search") }
             page is Page.HiddenCategories -> { page = Page.Home; render("set:Hidden categories") }
             page !is Page.Home -> { page = Page.Home; render() }
             else -> @Suppress("DEPRECATION") super.onBackPressed()
         }
+    }
+
+    fun closeEventsSearch() {
+        guideQuery = ""
+        eventsSearch = false
+        render("search-open")
     }
 
     fun message(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
@@ -254,6 +315,8 @@ class MainActivity : Activity() {
         const val REQUEST_RESTORE = 11
         const val REQUEST_PLAYLIST = 12
         const val REQUEST_GUIDE = 13
+        /** The activity while it is on screen. */
+        var shown: MainActivity? = null
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

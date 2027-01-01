@@ -50,10 +50,16 @@ class LiveScreen(private val a: MainActivity) {
         val list = RecyclerView(a)
         list.layoutManager = LinearLayoutManager(a)
         list.itemAnimator = null
-        list.adapter = Rows({ shown }) { item, i -> row(item, i) }
+        var favorites = favoritesNow(shown)
+        // The favourites strip, when there is one, is the first entry and scrolls away with the list.
+        fun entries(): List<Any> = if (favorites.isEmpty()) shown else listOf<Any>(favorites) + shown
+        var listed = entries()
+        list.adapter = Rows({ listed }) { entry, i -> if (entry is Item) row(entry, i - (listed.size - shown.size)) else strip(favorites) }
         val header = a.header("Live TV", "${a.filter} · ${shown.size} channels", true) {
             val wasEmpty = shown.isEmpty()
             shown = items()
+            favorites = favoritesNow(shown)
+            listed = entries()
             if (wasEmpty != shown.isEmpty()) a.render("searchbox") else list.adapter?.notifyDataSetChanged()
         }
         screen.addView(header)
@@ -69,8 +75,40 @@ class LiveScreen(private val a: MainActivity) {
         val body = ui.row(list.apply { tag = "content" }.size(0, MATCH, 1f))
         a.panel?.let { body.addView(channelPanel(it).size(ui.px(400, 270), MATCH, left = ui.px(18, 10))) }
         screen.addView(body.size(MATCH, 0, 1f))
-        a.panel?.let { open -> shown.indexOfFirst { it.id == open.id }.takeIf { it > 2 }?.let { list.scrollToPosition(it) } }
+        a.panel?.let { open -> shown.indexOfFirst { it.id == open.id }.takeIf { it > 2 }?.let { list.scrollToPosition(it + listed.size - shown.size) } }
         return screen
+    }
+
+    /** Favourite channels with something on right now. Only on the plain, unsearched list. */
+    private fun favoritesNow(shown: List<Item>): List<Item> {
+        val profile = p ?: return emptyList()
+        if (a.filter != Filters.ALL || a.query != null) return emptyList()
+        val favorites = a.app.store.favorites(profile.id, Kind.LIVE)
+        return shown.asSequence().filter { it.id in favorites && programmes(it).first != null }.take(20).toList()
+    }
+
+    private fun strip(channels: List<Item>): View {
+        val cards = ui.row()
+        channels.forEach { item ->
+            val now = programmes(item).first ?: return@forEach
+            val card = ui.column(ui.text(item.name, 17, 10, Palette.MUTED),
+                ui.text(now.title, 23, 13, bold = true).size(top = ui.px(6, 3)),
+                ui.progress(fraction(now), ui.px(5, 3)).size(MATCH, top = ui.px(10, 6)),
+                ui.text("until ${a.clock(now.end)}", 16, 9.5, Palette.MUTED).size(top = ui.px(6, 3)))
+            card.background = ui.focusable(Palette.PANEL, ui.px(14, 10))
+            card.setPadding(ui.px(20, 12), ui.px(12, 8), ui.px(20, 12), ui.px(12, 8))
+            card.tag = "fav:${item.id}"
+            ui.click(card) { a.panel = item; a.render("open") }
+            card.setOnLongClickListener { a.holdMenu(card, item); true }
+            cards.addView(card.size(ui.px(340, 180), right = ui.px(14, 8)))
+        }
+        val scroller = android.widget.HorizontalScrollView(a)
+        scroller.isHorizontalScrollBarEnabled = false
+        scroller.addView(cards)
+        val column = ui.column(ui.text("Now on your favorites", 24, 13, bold = true).size(bottom = ui.px(10, 5)), scroller.size(MATCH))
+        val wrap = ui.column(column.size(MATCH, bottom = ui.px(18, 10)))
+        wrap.layoutParams = FrameLayout.LayoutParams(MATCH, WRAP)
+        return wrap
     }
 
     private fun programmes(item: Item): Pair<Programme?, Programme?> {

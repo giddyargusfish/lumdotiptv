@@ -4,6 +4,7 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
+import android.os.Build
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
@@ -17,19 +18,29 @@ import tv.lumdot.iptv.data.*
 import tv.lumdot.iptv.epg.EventKind
 import tv.lumdot.iptv.epg.EventNames
 import tv.lumdot.iptv.epg.Events
+import tv.lumdot.iptv.epg.FixtureMatch
+import tv.lumdot.iptv.epg.Follow
 import tv.lumdot.iptv.epg.Lineup
 import tv.lumdot.iptv.epg.Matcher
+import tv.lumdot.iptv.record.Reminder
+import tv.lumdot.iptv.record.Reminders
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import kotlin.math.abs
 
 /** How a channel was found: its guide lists the event, it is the same channel as one that does, or its name says so. */
-enum class Via(val heading: String) { GUIDE("In the guide"), SAME("Same channel, other versions"), NAME("Named in the channel (a guess)") }
+enum class Via(val heading: String) { GUIDE("In the guide"), SAME("Same channel, other versions"), LEAGUE("Channels for this competition (may not have it)"), NAME("Named in the channel (a guess)") }
 
 class Carrier(val channel: Item, val via: Via)
 
 /** One event and every channel of the user's that carries it. [start] is 0 when only a channel name tells of it. */
-class EventFound(val title: String, val start: Long, val end: Long, val channels: List<Carrier>, val kinds: Set<EventKind> = emptySet(), val favorite: Boolean = false) {
+class EventFound(val title: String, val start: Long, val end: Long, val channels: List<Carrier>, val kinds: Set<EventKind> = emptySet(), val favorite: Boolean = false, val competition: String = "") {
+    fun followed(follow: Follow) = when (follow.kind) {
+        Follow.Kind.LEAGUE -> competition == follow.name || follow.names(title)
+        Follow.Kind.SPORT -> follow.names("$competition $title")
+        else -> follow.names(title)
+    }
+
     val tag get() = "event:$start:$title"
 
     /** Channels counted once however many versions of each there are. */
@@ -37,13 +48,23 @@ class EventFound(val title: String, val start: Long, val end: Long, val channels
 }
 
 /** Special events from the guide, by category, and which of the user's channels carry each. */
-class GuideSearchScreen(private val a: MainActivity) {
-    private val ui = a.ui
+class GuideSearchScreen(internal val a: MainActivity) {
+    internal val ui = a.ui
+    private val fixtures = fixturesOf(a)
 
     private class Row(val title: String, val events: List<EventFound>)
 
     companion object {
         private val worker: ExecutorService = Executors.newSingleThreadExecutor()
+        private val network: ExecutorService = Executors.newSingleThreadExecutor()
+        private const val MATCH_LENGTH = 2 * 60 * 60 * 1000L
+        /** What the last call to football-data.org said went wrong, if it did. */
+        @Volatile var dataProblem: String? = null
+
+        fun fixturesOf(a: MainActivity) = Fixtures(java.io.File(a.filesDir, "fixtures"))
+
+        /** The switch an event kind belongs to. */
+        fun switchOf(kind: EventKind) = when (kind) { EventKind.SPORTS -> "sports"; EventKind.MOVIES -> "movies"; else -> "special" }
         private var latest = 0
         private var cacheKey = ""
         private var cache: List<EventFound> = emptyList()
@@ -119,13 +140,55 @@ class GuideSearchScreen(private val a: MainActivity) {
             .groupBy { EventNames.key(it.name) }.values.map { same ->
                 EventFound(same.first().name, 0, 0, same.map { Carrier(it, Via.NAME) }.sortedWith(order), setOf(EventKind.SPORTS), same.any { it.id in favorites })
             }
-        return events + byName
+        return withMatches(events, q, channels, lineup, favorites, order) + byName
+    }
+
+    /** Adds what the optional match lists know: only matches that some channel of the user's can be tied to. */
+    private fun withMatches(events: List<EventFound>, q: String, channels: Map<String, Item>, lineup: Lineup, favorites: Set<String>, order: Comparator<Carrier>): List<EventFound> {
+        val p = a.app.profile ?: return events
+        val now = System.currentTimeMillis()
+        val wanted = fixtures.held(a.app.store.footballKey, a.app.store.formula1)
+            .filter { it.start + MATCH_LENGTH > now && (q.length < 2 || "${it.title} ${it.competition}".contains(q, ignoreCase = true)) }
+            .sortedBy { it.start }
+        if (wanted.isEmpty()) return events
+        val listed = HashMap<Fixture, MutableList<String>>()
+        a.app.guide.titles(p.id, wanted.first().start - MATCH_LENGTH, wanted.last().start + MATCH_LENGTH) { channel, start, stop, title ->
+            if (channel in channels) for (f in wanted) {
+                if (f.start >= stop) break
+                if (FixtureMatch.programme(f, title, start, stop)) listed.getOrPut(f) { mutableListOf() }.add(channel)
+            }
+        }
+        val out = events.toMutableList()
+        for (f in wanted) {
+            val carriers = LinkedHashMap<String, Carrier>()
+            listed[f].orEmpty().forEach { carriers[it] = Carrier(channels.getValue(it), Via.GUIDE) }
+            // The same match may already be listed from the guide: it takes the competition and the other channels.
+            val same = out.indexOfFirst { e -> e.start != 0L && abs(e.start - f.start) <= NEAR && (FixtureMatch.programme(f, e.title, e.start, e.end) || e.channels.any { it.via == Via.GUIDE && it.channel.id in carriers }) }
+            if (same >= 0) out[same].channels.forEach { carriers[it.channel.id] = it }
+            channels.values.forEach { c ->
+                if (FixtureMatch.channel(f, c.name)) carriers.getOrPut(c.id) { Carrier(c, Via.NAME) }
+                else if (FixtureMatch.carries(f, c.name)) carriers.getOrPut(c.id) { Carrier(c, Via.LEAGUE) }
+            }
+            if (carriers.isEmpty()) continue
+            val old = if (same >= 0) out[same] else null
+            val title = if (f.session.isEmpty() || f.session == "Race") f.title else "${f.title}: ${f.session}"
+            val event = EventFound(title, old?.start ?: f.start, old?.end ?: (f.start + MATCH_LENGTH), carriers.values.sortedWith(order),
+                old?.kinds.orEmpty() + EventKind.SPORTS, carriers.keys.any { it in favorites }, f.competition)
+            if (same >= 0) out[same] = event else out.add(event)
+        }
+        return out.sortedBy { it.start }
+    }
+
+    /** Live and coming events the switches let through. */
+    private fun switched(all: List<EventFound>): List<EventFound> {
+        val off = a.app.store.eventsOff()
+        return if (off.isEmpty()) all else all.filter { e -> e.kinds.isEmpty() || e.kinds.any { switchOf(it) !in off } }
     }
 
     /** Events in the chosen category that have not ended. */
     private fun current(all: List<EventFound>): List<EventFound> {
         val now = System.currentTimeMillis()
-        val chosen = if (searching) Filters.ALL else a.filter
+        val chosen = Filters.ALL
         return all.filter { (it.start == 0L || it.end > now) && (chosen == Filters.ALL || it.kinds.any { k -> k.label == chosen }) }
     }
 
@@ -134,7 +197,13 @@ class GuideSearchScreen(private val a: MainActivity) {
         // Live: the one ending soonest first.
         val live = all.filter { it.start in 1..now }.sortedBy { it.end }
         val (soon, coming) = all.filter { it.start > now }.partition { it.start - now <= SOON_MS }
-        val out = mutableListOf(Row("Live now", live), Row("Starting soon", soon), Row("Coming up", coming))
+        val out = mutableListOf(Row("Live now", live), Row("Starting soon", soon))
+        val profile = a.app.profile?.id.orEmpty()
+        // One row per follow that has something on.
+        a.app.store.follows(profile).mapNotNull(Follow::load).sortedBy { it.name }.forEach { follow ->
+            out.add(Row("Following: ${follow.name}", all.filter { it.followed(follow) }.sortedBy { it.start }))
+        }
+        out.add(Row("Coming up", coming))
         for (kind in EventKind.values()) out.add(Row(kind.label, all.filter { kind in it.kinds && it.start != 0L }))
         out.add(Row("Named in your channels", all.filter { it.start == 0L }))
         // In every row, what a favourite channel carries comes first; the order by time holds otherwise.
@@ -157,7 +226,8 @@ class GuideSearchScreen(private val a: MainActivity) {
         if (e.channels.size == e.distinctChannels) count(e.distinctChannels, "channel")
         else count(e.distinctChannels, "channel") + " · " + count(e.channels.size, "version")
 
-    fun build(): View = a.eventOpen?.let { carriers(it) } ?: events()
+    fun build(): View = a.eventOpen?.let { carriers(it) }
+        ?: if (!searching && a.eventsView == EventsView.FOLLOW) FollowScreen(a).build() else events()
 
     private fun frame(): LinearLayout {
         val screen = ui.column()
@@ -181,10 +251,15 @@ class GuideSearchScreen(private val a: MainActivity) {
         val back = ui.button("", Icon.BACK) { a.onBackPressed() }.apply { tag = "back" }
         screen.addView(ui.row(back.size(ui.px(60, 40), ui.px(60, 40)),
             ui.text(e.title, 30, 17, bold = true, lines = 2).size(0, weight = 1f, left = ui.px(20, 10)),
-            times(e).size(WRAP, left = ui.px(20, 10))))
+            times(e).size(WRAP, left = ui.px(20, 10))).also { bar -> remindButton(e)?.let { bar.addView(it.size(WRAP, ui.px(64, 40), left = ui.px(20, 10))) } })
         val hint = if (e.start in 1..now) "Pick a channel to open it in your player." else if (e.start == 0L) "Pick a channel to open it." else "Pick a channel to see it in the guide, or record it."
         screen.addView(ui.text("${channelCount(e)} · $hint", 20, 11, Palette.MUTED, lines = 2).size(top = ui.px(16, 8), bottom = ui.px(10, 4)))
-        // Headings between the three ways a channel was found.
+        e.channels.firstOrNull()?.channel?.let { best ->
+            val play = ui.button("Play on best channel", Icon.PLAY, primary = true) { a.watch(best) }.apply { tag = "play-best" }
+            screen.addView(ui.row(play.size(WRAP, ui.px(70, 42)), ui.text(best.name, 20, 11.5, Palette.MUTED).size(0, weight = 1f, left = ui.px(18, 10)))
+                .size(MATCH, bottom = ui.px(14, 6)))
+        }
+        // Headings between the ways a channel was found.
         val entries: List<Any> = e.channels.groupBy { it.via }.flatMap { (via, found) -> listOf<Any>(via) + found }
         val list = list()
         list.tag = "content"
@@ -216,9 +291,39 @@ class GuideSearchScreen(private val a: MainActivity) {
         }
         screen.addView(list.size(MATCH, 0, 1f))
         // The remote starts on the first channel, not on the list around it.
-        val first = entries.indexOfFirst { it is Carrier }
-        focusWhenLaidOut(list) { list.findViewWithTag("carrier:$first") }
+        focusWhenLaidOut(list) { screen.findViewWithTag("play-best") }
         return screen
+    }
+
+    /** For an event still to come: a reminder on its best channel, the first in the list. */
+    private fun remindButton(e: EventFound): View? {
+        val p = a.app.profile ?: return null
+        if (e.start <= System.currentTimeMillis()) return null
+        val best = e.channels.firstOrNull()?.channel ?: return null
+        val id = Reminders.id(p.id, e.title, e.start)
+        val set = Reminders.get(a, id) != null
+        return ui.button(if (set) "Reminder on" else "Remind me", Icon.CLOCK, primary = set) {
+            if (set) { Reminders.remove(a, id); a.message("Reminder removed") }
+            else {
+                Reminders.add(a, Reminder(id, p.id, best.id, best.name, best.group, e.title, e.start))
+                if (Build.VERSION.SDK_INT >= 33) a.requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
+                a.message(if (ui.tv) "You'll be asked 10 minutes before, while LumdotIPTV is open" else "You'll get a reminder about 10 minutes before")
+            }
+            a.render("remind")
+        }.apply { tag = "remind" }
+    }
+
+    /** How old the guide is, in words. */
+    private fun guideAge(): String {
+        val synced = a.app.store.guideSynced(a.app.profile?.id.orEmpty())
+        if (synced == 0L) return "The TV guide hasn't been downloaded yet."
+        val minutes = (System.currentTimeMillis() - synced) / 60_000
+        return "Guide updated " + when {
+            minutes < 2 -> "just now."
+            minutes < 60 -> "$minutes minutes ago."
+            minutes < 48 * 60 -> count((minutes / 60).toInt(), "hour") + " ago."
+            else -> "${minutes / 1440} days ago."
+        }
     }
 
     /** Focuses a row once the list has drawn it, unless the user's focus is already somewhere else. */
@@ -239,24 +344,33 @@ class GuideSearchScreen(private val a: MainActivity) {
         val status = ui.text("", 20, 11, Palette.MUTED)
         val note = ui.text("", 22, 13, Palette.MUTED, lines = 6).apply { gravity = Gravity.CENTER_HORIZONTAL }
         val list = list()
+        val calendar = !searching && a.eventsView == EventsView.CALENDAR
+        val month = ui.column()
+        val sync = ui.button("Sync now", Icon.RESTART, primary = true) {
+            a.message("Refreshing the guide…")
+            a.app.refreshGuide(force = true) { a.message("Guide refreshed"); if (!a.isFinishing) a.render("content") }
+        }.apply { tag = "sync"; visibility = View.GONE }
         var rows: List<Row> = emptyList()
         var flat: List<EventFound> = emptyList()
         // A single category, or a search, reads as a list; everything together as rows of cards.
-        val cards = !searching && a.filter == Filters.ALL && a.guideQuery.trim().length < 2
+        val cards = !calendar && !searching && a.filter == Filters.ALL && a.guideQuery.trim().length < 2
         list.adapter = if (cards) Rows({ rows }) { row, _ -> shelf(row) } else Rows({ flat }) { e, _ -> line(e) }
         fun show(all: List<EventFound>) {
             val shown = current(all)
             rows = rows(shown)
-            flat = shown
+            flat = if (calendar) EventCalendar(a).onDay(shown) else shown
+            if (calendar) EventCalendar(a).fill(month, shown) { render -> a.render(render) }
             list.adapter?.notifyDataSetChanged()
             val q = a.guideQuery.trim()
             status.text = if (shown.isEmpty()) "" else count(shown.size, "event")
-            note.visibility = if (shown.isEmpty()) View.VISIBLE else View.GONE
+            note.visibility = if (shown.isEmpty() && !calendar) View.VISIBLE else View.GONE
+            dataProblem?.let { if (a.app.store.footballKey.isNotEmpty()) status.text = if (status.text.isEmpty()) it else "${status.text} · $it" }
             val what = if (searching || a.filter == Filters.ALL) "special events" else a.filter.lowercase()
             note.text = if (q.length >= 2) "Nothing found for \"$q\"\n\nNo programme or channel name in your list names it. The guide only covers the days your sources publish."
-                else "No $what in your guide data right now\n\nThe guide only covers the days your sources publish. Search by name to look through everything."
+                else "No $what in your guide data right now\n\n${guideAge()}\nThe guide only covers the days your sources publish. Search by name to look through everything."
+            sync.visibility = if (!calendar && shown.isEmpty() && q.length < 2 && a.app.catalog != null) View.VISIBLE else View.GONE
             // Back from an event's channels: return to its card or row.
-            val at = if (cards) rows.indexOfFirst { r -> r.events.take(PER_ROW).any { it.tag == a.eventRow } } else shown.indexOfFirst { it.tag == a.eventRow }
+            val at = if (calendar) flat.indexOfFirst { it.tag == a.eventRow } else if (cards) rows.indexOfFirst { r -> r.events.take(PER_ROW).any { it.tag == a.eventRow } } else shown.indexOfFirst { it.tag == a.eventRow }
             if (at >= 0) {
                 val wanted = a.eventRow
                 a.eventRow = ""
@@ -269,14 +383,15 @@ class GuideSearchScreen(private val a: MainActivity) {
             val channels = a.app.visible(Kind.LIVE).associateBy { it.id }
             val profile = a.app.profile?.id.orEmpty()
             val favorites = a.app.store.favorites(profile, Kind.LIVE)
-            val key = "$profile|$q|${a.app.store.guideSynced(profile)}|${channels.size}|${channels.keys.hashCode()}|${favorites.hashCode()}|${System.currentTimeMillis() / 300_000}"
+            val key = "$profile|$q|${a.app.store.eventsOff()}|${fixtures.stamp()}|${a.app.store.footballKey.isNotEmpty()}|${a.app.store.formula1}|${a.app.store.guideSynced(profile)}|${channels.size}|${channels.keys.hashCode()}|${favorites.hashCode()}|${System.currentTimeMillis() / 300_000}"
             val turn = ++latest
             if (key == cacheKey) { show(cache); return }
             status.text = "Looking through the guide…"
             note.visibility = View.GONE
+            sync.visibility = View.GONE
             worker.execute {
                 if (turn != latest) return@execute
-                val result = runCatching { results(q, channels, favorites) }.getOrDefault(emptyList())
+                val result = runCatching { switched(results(q, channels, favorites)) }.getOrDefault(emptyList())
                 a.runOnUiThread {
                     if (turn != latest) return@runOnUiThread
                     if (q.isEmpty()) {
@@ -299,19 +414,61 @@ class GuideSearchScreen(private val a: MainActivity) {
             if (wasCards != (!searching && a.filter == Filters.ALL && it.trim().length < 2)) a.render("query") else update()
         }
         input.background = null
+        // A phone shows the keyboard as soon as the box takes focus, without a second tap.
+        input.setOnFocusChangeListener { v, focused ->
+            if (focused) v.post { a.getSystemService(android.view.inputmethod.InputMethodManager::class.java).showSoftInput(v, 0) }
+        }
         box.addView(input.size(0, weight = 1f))
+        // Which kinds of event to show: lit when on, like the view buttons.
+        val switches = mutableListOf<View>()
+        if (!searching) for ((group, label) in listOf("special" to "Shows", "movies" to "Movies", "sports" to "Sports")) {
+            val on = group !in a.app.store.eventsOff()
+            switches.add(ui.button(label, primary = on) { a.app.store.toggleEvents(group); a.render("switch:$group") }
+                .apply { tag = "switch:$group"; isSelected = on })
+        }
+        fun icon(icon: Icon, label: String, tagged: String, primary: Boolean = false, action: () -> Unit) =
+            ui.button("", icon, primary = primary, action = action).apply { tag = tagged; contentDescription = label }
+        fun LinearLayout.square(view: View, left: Int = ui.px(10, 6)) = addView(view.size(ui.px(64, 44), ui.px(64, 40), left = left))
+        val header = ui.row()
         if (searching) {
             box.addView(ui.button("", Icon.CLOSE) { a.onBackPressed() }.size(ui.px(56, 36), ui.px(52, 36)))
             val back = ui.button("", Icon.BACK) { a.onBackPressed() }.apply { tag = "back" }
-            screen.addView(ui.row(back.size(ui.px(60, 40), ui.px(60, 40)), box.size(0, weight = 1f, left = ui.px(20, 10))))
+            header.addView(back.size(ui.px(60, 40), ui.px(60, 40)))
+            header.addView(box.size(0, weight = 1f, left = ui.px(20, 10)))
         } else {
-            screen.addView(ui.row(ui.text("Events", 46, 24, serif = true), box.size(0, weight = 1f, left = ui.px(30, 20))))
+            header.addView(ui.text("Events", 46, 24, serif = true).size(WRAP, right = ui.px(18, 8)))
+            switches.forEach { chip -> header.addView(chip.size(WRAP, ui.px(64, 40), left = ui.px(10, 6))) }
+            // The view buttons sit at the right edge; an open search takes their place.
+            if (a.eventsSearch || a.guideQuery.isNotEmpty()) {
+                box.addView(icon(Icon.CLOSE, "Close search", "search-close") { a.closeEventsSearch() }.size(ui.px(56, 36), ui.px(52, 36)))
+                header.addView(box.size(0, weight = 1f, left = ui.px(28, 14)))
+            } else {
+                header.addView(ui.flex())
+                for ((view, look) in listOf(EventsView.LIST to (Icon.LIST to "List"), EventsView.CALENDAR to (Icon.CALENDAR to "Calendar"))) {
+                    val tagged = "view-" + look.second.lowercase()
+                    header.square(icon(look.first, look.second, tagged, a.eventsView == view) { a.eventsView = view; a.eventRow = ""; a.render(tagged) })
+                }
+                header.square(icon(Icon.HEART, "Follow", "follow") { a.eventsView = EventsView.FOLLOW; a.render("content") })
+                header.square(icon(Icon.SEARCH, "Search", "search-open") { a.eventsSearch = true; a.render("query") })
+            }
         }
-        screen.addView(status.size(top = ui.px(14, 6), bottom = ui.px(10, 4)))
+        screen.addView(header)
+        // How many events, or what is being looked through.
+        screen.addView(status.size(MATCH, top = ui.px(8, 4), bottom = ui.px(10, 6)))
         screen.addView(note.size(MATCH, top = ui.px(40, 16)))
+        screen.addView(ui.row(ui.flex(), sync.size(WRAP, ui.px(64, 42)), ui.flex()).size(MATCH, top = ui.px(20, 10)))
         list.tag = "content"
-        screen.addView(list.size(MATCH, 0, 1f))
+        if (calendar) screen.addView(ui.row(month.size(ui.px(640, 330), MATCH), list.size(0, MATCH, 1f, left = ui.px(24, 14))).size(MATCH, 0, 1f))
+        else screen.addView(list.size(MATCH, 0, 1f))
         update()
+        // Match lists are asked for in the background; the page is redrawn only if something new arrived.
+        val key = a.app.store.footballKey
+        val formula1 = a.app.store.formula1
+        if (key.isNotEmpty() || formula1) network.execute {
+            val before = fixtures.stamp()
+            dataProblem = fixtures.refresh(key, formula1, System.currentTimeMillis())
+            if (fixtures.stamp() != before) a.runOnUiThread { if (!a.isFinishing && list.isAttachedToWindow) update() }
+        }
         return screen
     }
 
@@ -371,14 +528,17 @@ class GuideSearchScreen(private val a: MainActivity) {
     }
 
     private fun line(e: EventFound): View {
+        // In the calendar the list is half as wide, so the times sit under the title.
+        val narrow = !searching && a.eventsView == EventsView.CALENDAR
         val c = e.channels.first().channel
         val row = ui.row()
         row.background = ui.focusable(Palette.PANEL, ui.px(12, 10))
         row.setPadding(ui.px(20, 12), ui.px(14, 8), ui.px(24, 14), ui.px(14, 8))
         row.addView(ui.artwork(initials(c.name), a.app.logo(c), ui.px(62, 38), ui.px(62, 38), ui.px(12, 8), ui.px(20, 12), ImageView.ScaleType.FIT_CENTER))
-        row.addView(ui.column(ui.text(e.title, 23, 13.5, bold = true, lines = 2), ui.text("${channelCount(e)} · ${c.name}", 18, 11, Palette.MUTED).size(top = ui.px(6, 3)))
+        val about = if (narrow) "${a.clock(e.start)} – ${a.clock(e.end)} · ${c.name}" else "${channelCount(e)} · ${c.name}"
+        row.addView(ui.column(ui.text(e.title, 23, 13.5, bold = true, lines = 2), ui.text(about, 18, 11, Palette.MUTED).size(top = ui.px(6, 3)))
             .size(0, weight = 1f, left = ui.px(20, 12)))
-        row.addView(times(e).size(WRAP, left = ui.px(20, 10)))
+        if (!narrow) row.addView(times(e).size(WRAP, left = ui.px(20, 10)))
         row.tag = e.tag
         ui.click(row) { open(e) }
         return wrapped(row, ui.px(8, 4))

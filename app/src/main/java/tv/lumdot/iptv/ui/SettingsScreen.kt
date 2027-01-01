@@ -10,6 +10,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import tv.lumdot.iptv.*
+import tv.lumdot.iptv.data.UpdateChannel
 import tv.lumdot.iptv.data.UpdateState
 import tv.lumdot.iptv.data.Updates
 import tv.lumdot.iptv.epg.GuideImport
@@ -151,6 +152,17 @@ class SettingsScreen(private val a: MainActivity) {
         }
         // Words go above the buttons: the card is last, and what is below the focused button can be off screen.
         val content = arrayListOf<View>()
+        content.add(ui.text("Update channel:", 16, 10.5, Palette.MUTED))
+        content.add(buttons(*UpdateChannel.entries.map { channel ->
+            button(channel.label, store.updateChannel == channel, "channel:${channel.name}") {
+                // A running check or download keeps its channel until it ends.
+                if (!busy && store.updateChannel != channel) {
+                    store.updateChannel = channel
+                    Updates.state = UpdateState.Idle
+                    a.render("channel:${channel.name}")
+                }
+            }
+        }.toTypedArray()))
         status?.let { content.add(ui.text(it, 17, 11, lines = 6)) }
         content.add(buttons(check, install))
         card("Update", "Version ${BuildConfig.VERSION_NAME} is installed.", *content.toTypedArray())

@@ -25,7 +25,8 @@ class Shell(private val a: MainActivity) {
             ((page is Page.Guide || page is Page.GuideSearch) && !ui.tv)
         if (!bare) {
             root.addView(mainMenu().size(ui.px(104, 56), MATCH))
-            root.addView(filterColumn().size(ui.px(310, 153), MATCH))
+            // Events has no side list: its kinds are the titled rows and the three cards on the page.
+            if (!(page is Page.Home && a.tab == Tab.EVENTS)) root.addView(filterColumn().size(ui.px(310, 153), MATCH))
         }
         val content = when (page) {
             is Page.Profiles -> ProfilesScreen(a).build()
@@ -42,7 +43,7 @@ class Shell(private val a: MainActivity) {
                 Tab.SETTINGS -> SettingsScreen(a).build()
             }
         }
-        if (!bare) content.setPadding(ui.px(4, 4), ui.px(38, 12), ui.px(36, 12), ui.px(10, 4))
+        if (!bare) content.setPadding(if (page is Page.Home && a.tab == Tab.EVENTS) ui.px(30, 16) else ui.px(4, 4), ui.px(38, 12), ui.px(36, 12), ui.px(10, 4))
         root.addView(content.size(0, MATCH, 1f))
         return root
     }
