@@ -20,7 +20,9 @@ data class Follow(val kind: Kind, val name: String) {
     }
 
     private fun ways(): Collection<String> = when (kind) {
-        Kind.SPORT -> Sports.ALL.firstOrNull { it.name == name }?.let { s -> (s.words + s.leagues.flatMap { it.words }).map(::bare) }.orEmpty()
+        Kind.SPORT -> Sports.ALL.firstOrNull { it.name == name }?.let { s -> (s.words + s.leagues.flatMap { it.words }).map(::bare)
+            // Darts, snooker and athletics have championships too.
+            .filterNot { it == "championship" } }.orEmpty()
         Kind.LEAGUE -> Sports.league(name)?.words?.map(::bare).orEmpty()
         Kind.TEAM -> FixtureMatch.names(name)
         Kind.PLAYER -> {

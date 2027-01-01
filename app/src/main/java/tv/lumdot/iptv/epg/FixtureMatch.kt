@@ -7,6 +7,8 @@ import java.text.Normalizer
 object FixtureMatch {
     private val marks = Regex("\\p{Mn}+")
     private val splitters = Regex("[^\\p{L}\\p{N}]+")
+    /** "Nott'm Forest" is one word, as the alias writes it. */
+    private val shortened = Regex("(?<=\\p{L})['’](?=m\\b)")
 
     /** Club-form words that listings add or drop freely. */
     private val filler = setOf("fc", "cf", "afc", "sc", "ac", "as", "cd", "ud", "club", "de", "the", "ssc", "vfl", "vfb", "tsg", "rc")
@@ -25,7 +27,7 @@ object FixtureMatch {
     )
 
     /** Lower case, no accents, single spaces, padded so a phrase can be looked up whole. */
-    fun plain(text: String): String = " " + Normalizer.normalize(text, Normalizer.Form.NFD).replace(marks, "")
+    fun plain(text: String): String = " " + Normalizer.normalize(text, Normalizer.Form.NFD).replace(marks, "").replace(shortened, "")
         .lowercase().split(splitters).filter { it.isNotEmpty() }.joinToString(" ") + " "
 
     /** The ways a listing may write this team: full name, without club words, aliases, a distinctive last word. */

@@ -32,7 +32,7 @@ class Fixtures(private val folder: File, private val fetch: (String, Map<String,
             // The free plan answers at most ten days at a time.
             val url = "https://api.football-data.org/v4/matches?dateFrom=${day(now)}&dateTo=${day(now + 9 * DAY)}"
             keep(FOOTBALL, now, FOOTBALL_AGE, "matches") { fetch(url, mapOf("X-Auth-Token" to footballKey)) }?.let {
-                problem = if (it is Http.StatusException && (it.code == 400 || it.code == 403)) "football-data.org did not accept this key"
+                problem = if (it is Http.StatusException && (it.code == 400 || it.code == 401 || it.code == 403)) "football-data.org did not accept this key"
                 else "football-data.org didn't answer. Showing what was saved."
             }
         }
