@@ -105,6 +105,11 @@ class ScreensTest {
             while (v !is android.widget.ScrollView) v = v.parent
             v.scrollTo(0, v.getChildAt(0).height) }
         toEnd(); shoot(a, "$prefix-8d-update")
+        at("channel:PRERELEASE").performClick(); settle()
+        assert(a.app.store.updateChannel == tv.lumdot.iptv.data.UpdateChannel.PRERELEASE) { "channel not kept" }
+        if (prefix == "tv") assert(a.window.decorView.findFocus()?.tag == "channel:PRERELEASE") { "channel focus: ${a.window.decorView.findFocus()?.tag}" }
+        a.app.store.updateChannel = tv.lumdot.iptv.data.UpdateChannel.STABLE; a.render(); settle()
+        if (prefix == "tv") assert(at("update-check").requestFocus())
         val newer = tv.lumdot.iptv.data.Release("0.5.1", "https://example.invalid/a.apk", 1, "")
         tv.lumdot.iptv.data.Updates.set(tv.lumdot.iptv.data.UpdateState.Available(newer))
         toEnd(); shoot(a, "$prefix-8e-update-found")

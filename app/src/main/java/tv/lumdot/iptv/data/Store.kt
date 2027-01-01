@@ -71,6 +71,9 @@ class Store(context: Context) {
     /** Which of the Events page's switches are off: "sports", "special", "movies". */
     fun eventsOff() = set("events-off")
     fun toggleEvents(group: String) = toggle("events-off", group)
+    var updateChannel: UpdateChannel
+        get() = UpdateChannel.entries.firstOrNull { it.name == prefs.getString("update-channel", null) } ?: UpdateChannel.STABLE
+        set(value) = prefs.edit().putString("update-channel", value.name).apply()
     var footballKey: String
         get() = prefs.getString("football-key", "")!!
         set(value) = prefs.edit().putString("football-key", value).apply()

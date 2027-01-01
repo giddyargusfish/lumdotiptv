@@ -20,7 +20,7 @@ LumdotIPTV ships no channels or content. You add your own provider or playlist.
 - **Parental lock:** hide channels, titles and categories behind a PIN.
 - **Backup and restore** of profiles, favorites and settings.
 - **Movie and series info** from TMDB, with your own API key.
-- Settings > Update checks this repo's latest release and installs it.
+- Settings > Update checks this repo's releases and installs the newest one on your channel: Stable, Pre-release or Major only.
 - **External player:** there is no built-in player. Install one such as VLC.
 
 The interface is in English.

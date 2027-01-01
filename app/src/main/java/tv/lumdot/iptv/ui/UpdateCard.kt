@@ -16,12 +16,13 @@ import tv.lumdot.iptv.data.UpdateState
 import tv.lumdot.iptv.data.Updates
 import java.io.File
 
-/** The Update card's actions: ask for the latest release, fetch it, hand it to Android's installer. */
+/** The Update card's actions: ask for a newer release, fetch it, hand it to Android's installer. */
 
 fun MainActivity.checkForUpdate() {
     Updates.state = UpdateState.Checking
     render()
-    app.background({ Updates.check(BuildConfig.VERSION_NAME, Build.SUPPORTED_ABIS.toList()) }) { result ->
+    val channel = app.store.updateChannel
+    app.background({ Updates.check(BuildConfig.VERSION_NAME, Build.SUPPORTED_ABIS.toList(), channel) }) { result ->
         Updates.set(result.fold(
             { if (it == null) UpdateState.Current else UpdateState.Available(it) },
             { UpdateState.Failed("Couldn't check for updates. Check the connection and try again.") }))
